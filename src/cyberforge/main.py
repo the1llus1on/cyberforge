@@ -62,7 +62,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         type=Path,
         help="Новий приватний JSON-файл випадкових demo-паролів",
     )
-    parser.add_argument(
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument(
+        "--interactive-profile",
+        action="store_true",
+        help="Окремий профіль Windows для тестування з вибором AI у програмі",
+    )
+    profiles.add_argument(
         "--demo-profile", action="store_true", help="Окремий навчальний профіль Windows"
     )
     args = parser.parse_args(argv)
@@ -82,7 +88,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if args.web_demo and args.database is None:
         parser.error("Для --web-demo вкажіть окрему або явно обрану --database.")
-    if args.demo_profile:
+    training_profile = args.demo_profile or args.interactive_profile
+    if training_profile:
         if sys.platform != "win32" or any(
             (
                 args.database,
@@ -96,7 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         ):
             parser.error(
-                "--demo-profile використовуйте окремо або з --init-demo у Windows."
+                "Навчальний профіль використовуйте окремо або з --init-demo у Windows."
             )
     elif args.init_demo and (args.database is None or args.credentials_file is None):
         parser.error("Для demo вкажіть --database та --credentials-file.")
@@ -157,15 +164,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                     from cyberforge.persistence.windows_profile import release_instance
 
                     lifetime.enter_context(release_instance())
-                if args.demo_profile:
+                if training_profile:
                     from cyberforge.application.release_demo import (
                         DEMO_DIRECTORY,
                         prepare_demo_profile,
                     )
 
-                    container = PrivateProfile(private_root.with_name(DEMO_DIRECTORY))
+                    directory = (
+                        "CyberForge-interactive-v1"
+                        if args.interactive_profile
+                        else DEMO_DIRECTORY
+                    )
+                    container = PrivateProfile(private_root.with_name(directory))
                     lifetime.enter_context(container.acquire())
-                    profile = prepare_demo_profile(container, initialize=args.init_demo)
+                    profile = prepare_demo_profile(
+                        container,
+                        initialize=args.init_demo,
+                        interactive=args.interactive_profile,
+                    )
                     if args.init_demo:
                         return 0
                 else:
@@ -180,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 raise ApplicationError(PROFILE_ERROR) from None
             storage = ProfileRecovery(profile)
-            if not args.demo_profile:
+            if not training_profile:
                 confirm = None
                 if not (setup_only or args.smoke_test or args.recovery):
                     from cyberforge.ui.data_recovery import confirm_legacy_import
@@ -262,7 +278,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             config = (
                 GatewayConfig()
-                if demo or getattr(sys, "frozen", False)
+                if demo or args.interactive_profile or packaged
                 else load_config()
             )
         except GenerationError:
@@ -273,7 +289,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             ProviderSettings(
                 accounts,
                 storage.profile,
-                lambda profile_id: WindowsCredentialStore("stable", profile_id),
+                lambda profile_id: WindowsCredentialStore(
+                    "interactive" if args.interactive_profile else "stable", profile_id
+                ),
             )
             if storage is not None and not demo
             else None
@@ -282,6 +300,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             ScenarioService(accounts),
             create_gateway(config),
             demo=demo,
+            interactive=args.interactive_profile,
             provider_settings=provider_settings
             if config.provider.value == "mock"
             else None,

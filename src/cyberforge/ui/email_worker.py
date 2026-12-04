@@ -6,20 +6,8 @@ from dataclasses import dataclass
 from PySide6.QtCore import QObject, QRunnable, Signal, Slot
 
 from cyberforge.domain.accounts import ApplicationError
-from cyberforge.llm.contracts import ErrorCategory, GenerationError
-
-
-def generation_message(category: ErrorCategory) -> str:
-    return {
-        ErrorCategory.TIMEOUT: "Час очікування генерації вичерпано. Спробуйте пізніше.",
-        ErrorCategory.SAFETY: "Генерацію відхилено перевіркою безпеки.",
-        ErrorCategory.BUDGET: "Локальний бюджет генерації вичерпано.",
-        ErrorCategory.RATE_LIMIT: "Ліміт провайдера вичерпано. Спробуйте пізніше.",
-        ErrorCategory.MISSING_CREDENTIALS: "Ключ обраного провайдера не налаштовано.",
-        ErrorCategory.AUTHORIZATION: (
-            "Провайдер відхилив доступ. Перевірте конфігурацію."
-        ),
-    }.get(category, "Не вдалося отримати валідний лист. Попередній матеріал збережено.")
+from cyberforge.llm.contracts import GenerationError
+from cyberforge.llm.provider_errors import generation_message
 
 
 @dataclass(frozen=True)

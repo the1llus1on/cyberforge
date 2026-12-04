@@ -19,6 +19,8 @@ from cyberforge.llm.contracts import (
     Provider,
 )
 from cyberforge.llm.factory import create_gateway
+from cyberforge.llm.limits import RateLimiter
+from cyberforge.llm.provider_errors import generation_message
 from cyberforge.llm.secret_store import CloudProvider, SecretStore, SecretStoreError
 from cyberforge.persistence.profile import PrivateProfile
 
@@ -45,6 +47,7 @@ class ProviderSettings:
         self.path = profile.root / "providers.json"
         self._store_factory = store
         self.guard = RLock()
+        self.limiter = RateLimiter(GatewayConfig().limits)
 
     def _require(self, token: str | None, *roles: Role) -> None:
         with self.accounts.transaction() as db:
@@ -204,7 +207,9 @@ class ProviderSettings:
             if route is None:
                 return create_gateway()
             _, provider, model, _, key = route
-            return create_gateway(self._config(provider, model, key))
+            return create_gateway(
+                self._config(provider, model, key), limiter=self.limiter
+            )
 
     @staticmethod
     def _config(provider: CloudProvider, model: str, key: SecretStr) -> GatewayConfig:
@@ -225,9 +230,12 @@ class ProviderSettings:
             if key is None:
                 raise ApplicationError(_NO_KEY)
         try:
-            gateway = create_gateway(self._config(provider, model, key))
+            gateway = create_gateway(
+                self._config(provider, model, key), limiter=self.limiter
+            )
             gateway.generate(
                 GenerationRequest(
+                    synthetic=True,
                     provider=Provider(provider),
                     model=model,
                     operation="text",
@@ -237,5 +245,5 @@ class ProviderSettings:
                     ),
                 )
             )
-        except GenerationError:
-            raise ApplicationError("Перевірка з’єднання не вдалася.") from None
+        except GenerationError as error:
+            raise ApplicationError(generation_message(error.category)) from None

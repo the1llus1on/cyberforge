@@ -12,7 +12,7 @@ from cyberforge.agents.web import WebScenarioAgentV2
 from cyberforge.application.email_materials import EmailMaterialService, MaterialState
 from cyberforge.domain.accounts import ApplicationError, Role
 from cyberforge.domain.scenarios import Scenario
-from cyberforge.llm.contracts import ErrorCategory, GenerationError, Provider
+from cyberforge.llm.contracts import GenerationError, Provider
 from cyberforge.persistence.models import EmailMaterial, WebMaterial
 from cyberforge.web.contracts import (
     EmailBindingV2,
@@ -54,11 +54,17 @@ class WebMaterialService:
 
     @property
     def available(self) -> bool:
-        return self.demo or self.emails.selected_route()[0] != Provider.MOCK
+        return (
+            self.demo
+            or self.emails.interactive
+            or self.emails.selected_route()[0] != Provider.MOCK
+        )
 
     @property
     def provider_label(self) -> str:
-        if self.demo:
+        if self.demo or (
+            self.emails.interactive and self.emails.selected_route()[0] == Provider.MOCK
+        ):
             return "Офлайн-демо · синтетична композиція, без AI та мережі"
         if not self.available:
             return "Офлайн: AI не налаштовано. Демо: --web-demo."
@@ -220,15 +226,16 @@ class WebMaterialService:
                 preset=preset,
                 theme=theme,
             )
-            if self.demo:
+            gateway = None if self.demo else self.emails.generation_gateway(token)
+            if gateway is None or (
+                self.emails.interactive and gateway.config.provider == Provider.MOCK
+            ):
                 from cyberforge.application.web_demo import demo_gateway
 
                 gateway = demo_gateway(source)
-            else:
-                gateway = self.emails.generation_gateway(token)
             result = WebScenarioAgentV2(gateway).run(source)
             if result.draft is None or result.status != "pending_review":
-                raise GenerationError(result.error or ErrorCategory.VALIDATION)
+                raise result.failure()
             value = self._validated(result.draft, current, email, binding)
         except (ValidationError, ValueError, TypeError):
             raise ApplicationError(

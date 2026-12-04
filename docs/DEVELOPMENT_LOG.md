@@ -4550,3 +4550,327 @@ DACL нового профілю залишаються суворішими.
 записуються в Draft PR #19 після верифікації точного SHA.
 Контрольовані тести Groq/Gemini не викликають мережу. Live probe —
 **NOT VERIFIED**. Фізичне приймання — **PENDING**.
+
+## 20.11.2026 — PR #19: підготовка фізичного приймання Windows 11
+
+Власник підтвердив незалежний огляд F12-PR19-01 як **RESOLVED**.
+GitHub MCP підтвердив три успішні jobs run 44758545490 для Draft PR #19
+на `550f2a276acbed25cb5b9c9c00802567035c2e8c`. Наведені власником
+результати для Linux і Windows Server 2022 — по 1 466 passed, 4 skipped.
+Окремо пройшли Windows packaging і portable smoke.
+
+На фізичному Windows 11 Pro x64 build 26300 повторно прочитано manifest,
+обчислено обидва SHA-256 та перевірено archive/lockfile provenance,
+розміри й unsigned статус. Пакетний smoke використав ізольований
+Qt test profile, системний PATH і Unicode-шлях. Defender real-time
+protection увімкнено. Інтерактивний SmartScreen, стандартний користувач,
+другий SID, фізичний DPI/keyboard/GPU та повні проходження власником
+залишаються в [матриці P12-01–18](PHASE_12_WINDOWS_ACCEPTANCE.md).
+
+Нативний lifecycle зі scoped Qt профілем — PASS. Підтверджено
+per-user install, active-process refusal, upgrade із `7fc4ec2c4b5f`,
+uninstall/reinstall, targets ярликів і збереження SQLite, backup,
+settings та disposable Credential Manager запису. Пакети відмовили
+без згоди та повторно відкрили мігровану БД ревізії 0008 після імпорту.
+Нативний pytest на точному архіві — **90 passed, 1 skipped**. Додаткові
+WebEngine, clipboard, renderer restart та junction — **27 passed,
+1 failed** (OpenClipboard contention), ізольований повтор — **1 passed**.
+
+F12-PR19-02 задокументовано відповідно до ADR-0012 §6 та A12.
+Синтетичного live advisory маршруту з перевіреним походженням джерел
+немає. Runtime та машинну політику не змінено, live викликів не виконано.
+Статус Phase 12 — **REVIEW / PENDING OWNER ACCEPTANCE**.
+
+## 03.12.2026 — PR #19: контекстна генерація Email і Web
+
+Уточнення власника внесено до [плану реалізації](IMPLEMENTATION_PLAN.md)
+та [матриці GEN-01–GEN-12](PHASE_12_WINDOWS_ACCEPTANCE.md#gen-01gen-12--перевірка-конструктора).
+Огляд показав, що агенти вже отримують параметри сценарію, а Web також
+отримує збережений Email. Синтетичний контекст Email містить однакову
+роль відправника й передумову. Його значення входять до provenance та
+перевірок відкриття наявних матеріалів. Поточна якість хмарних чернеток
+очікує спостережень Groq та Gemini на базовому нативному пакеті.
+
+У Mock виправлено початкову композицію «Повідомлення» та відображення
+внутрішньої інструкції в Email і Web. При уточненні офлайн-демо бере
+зміст із робочої чернетки. Компоненти беруть тему з параметрів сценарію
+та текст зі збереженого Email. Додано регресії для п’яти композицій
+і трьох Web scope, перевірено збереження Email при уточненні. Контракти,
+промпти, формат сховища та правила безпеки відповідають базовій версії.
+
+Ruff `check .` і `format --check .` пройшли. Цільові регресії сервісів
+Mock — **9 passed**. Регресії уточнення — **30 passed**, включно з
+оновленою перевіркою ручної чернетки Mock та контрольованими відповідями
+для маршруту cloud. Цільові тести конструктора на WSLg Wayland — **3 passed**.
+
+```bash
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/python -m pytest -q tests/test_email_materials.py::test_refinement_keeps_context_and_saved_content_until_save tests/test_web_materials.py::test_offline_composition_shows_scenario_topic tests/test_web_materials.py::test_offline_refinement_preserves_web_content
+.venv/bin/python -m pytest -q tests/test_email_editing.py::test_manual_main_background_save_reopen_and_refine tests/test_llm_token_policy.py tests/test_email_live_check.py
+QT_QPA_PLATFORM=wayland XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir .venv/bin/python -m pytest -q tests/ui/test_email_constructor.py::test_refinement_new_candidate_never_overwrites_and_failed_save_keeps_it tests/ui/test_web_constructor.py::test_open_select_generate_explicit_save_reopen tests/ui/test_web_constructor.py::test_current_manual_draft_in_protected_refinement
+```
+
+Повний локальний набір — **1 474 passed, 4 skipped**. Команда
+`.venv/bin/python -m pytest --collect-only -q --color=no` зібрала 1 478
+тестів у 57 файлах. Запуск `QT_QPA_PLATFORM=offscreen .venv/bin/python -m
+pytest -q` охопив усі файли у шести неперетинних групах з окремими
+тимчасовими профілями й кешами. Chromium зберіг власну ізоляцію.
+Обмежений початковий запуск Qt завершився кодом 133. Результат
+повної перевірки отримано з дозволеним запуском на хості.
+
+Нативний PowerShell підтвердив Windows build 26300. Manifest
+розпакованої програми вказує `550f2a276acbed25cb5b9c9c00802567035c2e8c`.
+GitHub MCP підтвердив відкритий Draft PR #19 до `main` і три успішні
+CI jobs цього базового HEAD. Власник дозволив до восьми live запитів
+на кожного провайдера й готує ізольований Windows-профіль для конструктора.
+Поточний статус live — **NOT VERIFIED**. Phase 12 — **REVIEW**.
+
+### Нативна підготовка базового прогону — 03.12.2026
+
+Windows 11 build 26300. Вихідний ZIP і копія в `Public\Documents`
+перевірені нативним `Get-FileHash` проти manifest для
+`550f2a276acbed25cb5b9c9c00802567035c2e8c`. Розмір 248003787 байтів,
+SHA-256 `52be6aaa2afad91aacbc7e620b2f7575bb99773eac6a2be2959d22af8702fb39`.
+Успадковані правила каталогу надають доступ інтерактивним користувачам.
+Розпакування передбачено в приватний каталог `CFBaseline` після повторної
+перевірки хешу. Робочий Windows-профіль не використовувався для запуску
+програми або створення тестових даних.
+
+`Get-LocalUser -Name CFBaseline` ще не знаходить тестовий акаунт.
+Команду створення запущено зі штатним запитом Windows UAC. Завершення
+очікує локального підтвердження й введення пароля власником.
+Підготовлено [команди запуску та налаштування ролей](PHASE_12_WINDOWS_ACCEPTANCE.md#підготовка-ізольованого-сеансу-windows).
+Відновлено GEN-11 для live Groq і GEN-12 для live Gemini. Попередні
+офлайн-докази збережено окремими записами. Нативний baseline очікує
+підтвердженого сеансу та тестових ключів. Groq 0/8, Gemini 0/8.
+
+## 03.12.2026 — Phase 12: базовий прогін із джерел у WSL
+
+За рішенням власника підготовку окремого Windows-акаунта скасовано.
+Перевірка стану Windows підтвердила відсутність `CFBaseline` і видимих
+процесів його створення.
+Створено приватні `.local/source-baseline/development.sqlite3` та
+`mock.sqlite3` щодо SRS §2.6, кожна із сімома обліковими записами і двома
+групами. Mock має власну готову публікацію для перевірки проходження.
+Обидва хмарні ключі знайдено локально. Всі три варіанти запуску пройшли
+Wayland startup smoke з виходом 0. Для цього кроку викликів API не було.
+
+Для контрольованого запуску використано наявний `main()` і локальний
+launcher із приватним лічильником. Невдалий dispatch також займає
+одне місце. Дев'ята резервація кожного провайдера та запит Mentor
+відхиляються до транспорту. Після завершення зрізу журнал закрито.
+Синтетичні фікстури надсилалися через сервіси конструктора з явною
+конфігурацією і без демо-прапорців. Витрачено Groq 5/8 і Gemini 3/8.
+Одна помилка локального runner виникла перед dispatch уточнення. Після
+виправлення шляху до ID виконано лише перший запит уточнення, без повтору
+раніше надісланих запитів. Докладні оцінки, розмежування етапів валідації
+та невиконані перевірки наведено в
+[матриці GEN-01–GEN-12](PHASE_12_WINDOWS_ACCEPTANCE.md#gen-01gen-12--перевірка-конструктора).
+
+В Email підтверджено пропуск дати й ролі координатора. `email-prompt-v4`
+явно вимагає конкретні сумісні вимоги викладача в основному листі. Для
+`main_body` уточнено копіювання поточного `context_token` та збереження
+захищених полів. Діагностика наявних відмов Web, Groq HTTP 400 і Gemini
+HTTP 503 не встановила причин, які можна виправити підтвердженою зміною.
+Перевірки контракту, розмітки, навігації та збереження діють за чинними
+правилами. Перевірка v4 із live провайдерами залишається PENDING.
+
+WSLg Wayland, `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir`, команда
+`.venv/bin/python -m pytest -q` для `tests/ui/test_accounts_ui.py`,
+`test_scenarios_ui.py`, `test_email_constructor.py`,
+`test_web_constructor.py`, `test_web_security.py`,
+`test_scenario_integration.py`, `test_learner_simulation.py`,
+`test_learner_results.py` і `test_analytics.py` з того самого каталогу —
+**207 passed**. Запуск відбувся зі штатною Chromium-ізоляцією на хості
+після відмови Qt відкрити Wayland у початковій обмеженій сесії. Це
+перевірка за допомогою автоматизованих GUI-тестів у WSLg зі станом коду
+на початок прогону, до зміни промпту v4.
+
+Цільові офлайн перевірки зміненої версії промпту та обох контрольованих
+транспортів, `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
+tests/test_email_live_check.py tests/test_llm_token_policy.py` —
+**29 passed**. GitHub MCP підтвердив Draft PR #19 до `main` і три
+успішні перевірки базового HEAD `550f2a2`. Виправлення v4 локальне.
+
+`UV_CACHE_DIR=.uv-cache uv run --locked --no-sync ruff check .`,
+`uv run --locked --no-sync ruff format --check .` та `git diff --check`
+пройшли. Повний локальний набір для v4 — **1 474 passed, 4 skipped**.
+Команда `uv run --locked --no-sync pytest -q --color=no --collect-only`
+зібрала 1 478 тестів у 57 файлах. Після переривання повільного серійного
+запуску весь набір виконано через `uv run --locked --no-sync pytest -q
+--color=no --basetemp <tmp> <файли групи>` у п'яти неперетинних групах із
+`QT_QPA_PLATFORM=offscreen` та незалежними каталогами XDG. Результати груп —
+337/1, 307/0, 308/2, 266/1 та 256/0 (passed/skipped).
+
+Критерій наскрізного live Email → Web і контрольна перевірка v4
+залишаються PENDING. Phase 12 має статус REVIEW. Draft PR #19 зберігає
+попередній HEAD. Оновлені нативні артефакти та перевірки під наявним
+Windows-акаунтом залишаються наступним етапом після source-приймання.
+
+## 03.12.2026 — Phase 12: діагностика та стабілізація live-конструктора
+
+За збереженими записами Groq №03 і №04 відповіли HTTP 400 з типом
+`invalid_request_error` без збереженого уточнювального коду. №01 та №05
+пройшли gateway з тією самою версією Email-схеми і параметрами. Це
+підтверджує відхилення окремих запитів, але не встановлює конкретну
+несумісність, помилку облікових даних, вичерпання ліміту чи відмову
+безпеки. Форму strict JSON Schema та `max_completion_tokens` звірено з
+[Groq Structured Outputs](https://console.groq.com/docs/structured-outputs)
+і [Groq API Reference](https://console.groq.com/docs/api-reference).
+
+Groq №02 повернув результат, який локальний gateway відхилив під час
+валідації `WebSlotsV2`. У строгій wire-схемі відсутні локальні перевірки
+довжини, композиції та сумісності властивостей. Первинну відхилену
+відповідь і конкретне правило не збережено. Groq №05 пройшов gateway,
+після чого Email-агент відхилив уточнення. Стара проєкція містила
+попередній `context_token` усередині `previous` і поточний у корені.
+Локально відтворено відхилення з неправильним токеном. Який саме
+інваріант спрацював у №05, за даними зрізу встановити неможливо.
+
+Інструкторська дата і роль координатора були у вхідній фікстурі, але
+відсутні в прийнятому Email A. Структурний контракт перевіряв форму
+чернетки; змістову повноту вільного тексту оцінює викладач.
+`email-prompt-v4` зберігає правила повноти й scope та передає лише
+поточний токен для echo. У `web-prompt-v3` явно описано межі заголовка
+вкладки й підписів, склад допустимої інформаційної сторінки та
+представлення конкретних вимог. Нових обмежень збережених матеріалів
+або змін renderer, публікації та скорингу немає.
+
+Gateway класифікує невалідний JSON, невідповідність wire-схемі та
+локальні правила. Агенти додають фіксовані причини для невідповідності
+контексту, ресурсу та інших перевірок Email. Сервіси конструктора
+передають санітизовану категорію далі. У діагностику потрапляють лише
+дозволені коди, без полів довільного тексту, запитів, відповідей і секретів.
+
+Gemini №01–03 повернули HTTP 503 до локальної валідації. Це спостережена
+недоступність маршруту. Точний стан backend, регіону або моделі
+невідомий. Формат `response_format` звірено з
+[Interactions API](https://aistudio.google.com/api-reference/interactions-api),
+класифікацію 503 — з
+[Google API errors](https://aistudio.google.com/docs/api-errors).
+Чинний адаптер використовує стабільний `v1`, підтримує structured output
+і не передає `temperature` для Hydrogen відповідно до документації.
+[Версії Gemini API](https://aistudio.google.com/api-reference/api-versions),
+[міграція на Gemini 4 Hydrogen](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen#migrate-from-gemini-3-8-flash).
+Нових запитів не було.
+
+Цільовий запуск `UV_CACHE_DIR=.uv-cache uv run --offline --locked --no-sync
+pytest -xq --tb=short` для `test_source_constructor.py`,
+`test_email_live_check.py`, `test_llm_token_policy.py`, `test_llm_groq.py`,
+`test_llm_gemini.py`, `test_llm_gateway.py`, `test_email_editing.py` і
+`test_web_materials.py` з каталогу `tests/` — **186 passed**. Новий
+сценарій перевірено контрольованими відповідями обох маршрутів без
+мережі. Локальний Mock зберігає наявні демонстраційні правки.
+Після уточнення, що компактна інформаційна композиція є прикладом,
+повторний цільовий запуск `pytest -q --tb=short` для
+`test_source_constructor.py`, `test_web_generation.py`,
+`test_web_contracts.py` та `test_web_materials.py` — **92 passed**.
+
+Wayland startup smoke для Groq, Gemini і Mock на тимчасових SQLite-копіях
+наявних ізольованих баз завершився з кодом 0 для кожного режиму.
+Початкова спроба в sandbox мала відмову доступу до Wayland-сокета;
+перевірку повторено з доступом до WSLg. Хмарні режими залишалися під
+`baseline-closed`. Це автоматизована перевірка запуску з джерел у WSLg.
+
+Повний офлайн-набір зібрав 1 482 тести в 58 файлах. Команду
+`QT_QPA_PLATFORM=offscreen UV_CACHE_DIR=.uv-cache uv run --offline
+--locked --no-sync pytest -q --color=no --tb=short <файли групи>`
+виконано групами без дублювання результатів. Підсумок —
+**1 478 passed, 4 skipped**. Дві первинні групи завершилися кодом 133
+під час ініціалізації Qt WebEngine у sandbox, ще одна зупинилася на
+очікуванні asyncio і була перервана. Незавершені групи повторено у WSL
+зі штатною ізоляцією Chromium. Підтверджені результати груп — 297/0,
+293/3, 297/0 і 591/1 (passed/skipped). Останній результат охоплює
+об’єднаний повтор двох груп. Редакційне уточнення Web-промпту
+окремо пройшло 92 цільові тести.
+
+`UV_CACHE_DIR=.uv-cache uv run --offline --locked --no-sync ruff check .`,
+`uv run --offline --locked --no-sync ruff format --check .` і
+`git diff --check` пройшли.
+
+GitHub MCP підтвердив, що Draft PR #19 відкритий до `main` на SHA
+`550f2a276acbed25cb5b9c9c00802567035c2e8c`. CI Linux, Windows Server
+2022 і Windows package/portable smoke пройшли для того коміту. Зміни
+стабілізації залишаються в локальному робочому дереві.
+SHA-256 об’єднаного diff `src/` і `tests/` від HEAD, із доданим
+`git diff --no-index --binary -- /dev/null tests/test_source_constructor.py` —
+`bf72e3c2d0812a1b2711dd934c15fc22ecd59246244976d29a63e5805b34c3d2`.
+Phase 12 — **REVIEW**.
+Докази нового інтерактивного live-прогону й фізичне приймання Windows 11
+залишаються відкритими. План і команди запуску наведено у
+[контрольному списку](PHASE_12_WINDOWS_ACCEPTANCE.md#повторна-перевірка-з-джерел-після-дозволу-власника).
+
+## 03.12.2026 — Phase 12: контрольована live-перевірка після стабілізації
+
+Після дозволу власника відкрито окремий журнал
+`.local/source-live-20261203/` з обліком до dispatch. Локальний preflight
+перевірив конфігурації, вхід демонстраційного викладача й початкові
+лічильники без звернень до API. Авторизовані запити виконано через
+штатні сервіси конструктора та SDK.
+
+Groq повернув HTTP 400 для двох звичайних синтетичних листів
+і окремої інформаційної Web-сторінки. Gemini повернув HTTP 503
+на першому листі й був зупинений. Шлюз зафіксував категорії
+`invalid_request` та `unavailable`, з нулем повторів і fallback.
+Локальна валідація не запускалася. Загалом витрачено 4 запити
+з 8 дозволених. Першоджерела обох сеансів розділено, новий сеанс закрито.
+
+Виконані локальні команди `run.py preflight`,
+`run.py groq reopen-b` і `run.py groq preview-b`. Останню виконано
+з `QT_QPA_PLATFORM=wayland` і `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir`.
+Повторне відкриття й preview стосуються лише офлайн-листа сценарію №9.
+Застосунковий код для цієї перевірки не змінювався.
+`git diff --check` пройшов. GitHub MCP підтвердив відкритий Draft PR #19.
+Результати й обмеження внесено до
+[матриці приймання](PHASE_12_WINDOWS_ACCEPTANCE.md#03122026--результат-контрольованого-live-сеансу-після-стабілізації).
+
+## 03.12.2026 — Phase 12: нейтральна діагностика сумісності провайдерів
+
+Окрема утиліта `tools/provider_diagnostics.py` вимірює HTTP dispatch,
+зберігає тільки санітизований результат і допускає рівно один запит
+на погоджений крок. Прямий HTTPX і чинний Gateway порівнюються на
+нейтральному текстовому й JSON-завданні. Контрольована HTTP 503
+відповідь Gemini із `service_unavailable` підтвердила, що чинний
+список дозволених кодів Gateway не зберігає цей код. Утиліта
+фіксує його на транспортному рівні для майбутнього сеансу.
+
+Команда `QT_QPA_PLATFORM=offscreen UV_CACHE_DIR=.uv-cache uv run
+--offline --locked --no-sync pytest -q --tb=short` для
+`test_provider_diagnostic_tool.py`, `test_llm_groq.py`,
+`test_llm_gemini.py`, `test_llm_gateway.py` і `test_llm_diagnostics.py`
+з каталогу `tests/` — **105 passed**. Перевірено серіалізацію
+встановлених SDK, редагування помилок і обмеження dispatch.
+CLI без `--live` відхилив запуск до створення сеансу.
+Ruff lint/format і `git diff --check` пройшли. Diff застосунку
+`src/` збігається зі знімком попереднього live-сеансу.
+
+Нових live-запитів не було. Умови доступу, бюджет і наступний gate
+описано в [інструкції](PHASE_12_PROVIDER_DIAGNOSTICS.md). GitHub MCP
+підтвердив Draft PR #19. Phase 12 — **REVIEW**.
+
+### 03.12.2026 — результат погодженого нейтрального сеансу
+
+Groq пройшов direct text, direct JSON, Gateway text і Gateway JSON
+з HTTP 200 і рівно одним відправленням на крок. Gemini повернув
+HTTP 503 з `service_unavailable` на прямому text запиті. Решту
+кроків Gemini пропущено. Усього 5 запитів, оцінка вартості $0.00561.
+Спостережений 503 виник поза SDK, Gateway і структурованою генерацією.
+Причина попередніх Groq HTTP 400 залишається відкритою.
+Санітизовані докази збережено в окремому закритому журналі
+`.local/provider-diagnostics/phase12-neutral-20261203-01/`.
+Змінено документацію. [Результати й наступний gate](PHASE_12_PROVIDER_DIAGNOSTICS.md#результат-погодженого-сеансу-03122026).
+
+### 04.12.2026 — профіль для інтерактивної перевірки власником
+
+Окремий `--interactive-profile` на Windows використовує явний seed,
+приватну БД, сім демонстраційних облікових записів трьох ролей, дві
+групи й локальну публікацію. Вибір Mock у цьому профілі дозволяє
+перевірити конструктори на синтетичних шаблонах. Вибір Groq/Gemini
+використовує збережений у GUI маршрут і Windows Credential Manager.
+Закриті журнали та лічильники діагностики лишаються окремо.
+Виправлено синтетичну ознаку явної перевірки з’єднання, повідомлення
+про помилки та спільний cooldown для GUI-перевірок і генерації.
+Офлайн-перевірка з заблокованою мережею охопила перемикання маршрутів,
+збереження вибору, відсутній ключ і обмеження частоти. Результати
+live-конструктора й фізичне приймання залишаються відкритими.

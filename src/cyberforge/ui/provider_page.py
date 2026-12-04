@@ -46,8 +46,11 @@ class ProviderPage(QWidget):
             ("Перевірити з’єднання", self._probe),
             ("Активувати обраний режим", self._activate),
         )
+        self.cloud_controls = [self.key]
         for text, action in actions:
             button = QPushButton(text)
+            if action != self._activate:
+                self.cloud_controls.append(button)
             button.clicked.connect(action)
             layout.addWidget(button)
         self.message = label("")
@@ -62,6 +65,9 @@ class ProviderPage(QWidget):
         self._models()
 
     def _models(self) -> None:
+        self.key.clear()
+        for control in self.cloud_controls:
+            control.setEnabled(self.provider.currentData() != Provider.MOCK)
         self.model.clear()
         self.model.addItems(
             sorted(APPROVED_MODELS[Provider(self.provider.currentData())])

@@ -15,8 +15,8 @@ from cyberforge.agents.contracts import (
     WebSlotsV1,
     source_provenance,
 )
-from cyberforge.agents.workflow import SpecializedAgent
-from cyberforge.llm.contracts import EmailArtifactV1, WebArtifactV1
+from cyberforge.agents.workflow import AgentValidationError, SpecializedAgent
+from cyberforge.llm.contracts import EmailArtifactV1, ValidationIssue, WebArtifactV1
 
 RECOMMENDATIONS = {
     "sender_verification": (
@@ -42,13 +42,14 @@ class EmailScenarioAgent(SpecializedAgent):
     def validate_output(
         self, source: EmailInputV1, candidate: EmailSlotsV1
     ) -> EmailDraftV2:
-        if (
-            candidate.context_token != self.context_token(source)
-            or candidate.internal_resource_id != source.context.internal_resource_id
-            or candidate.main.sender_name != source.context.sender_name
-            or not set(candidate.claimed_cues) <= set(source.parameters.nist_cues)
-        ):
-            raise ValueError("email_consistency")
+        if candidate.context_token != self.context_token(source):
+            raise AgentValidationError(ValidationIssue.CONTEXT_TOKEN)
+        if candidate.internal_resource_id != source.context.internal_resource_id:
+            raise AgentValidationError(ValidationIssue.RESOURCE_ID)
+        if candidate.main.sender_name != source.context.sender_name:
+            raise AgentValidationError(ValidationIssue.SENDER_NAME)
+        if not set(candidate.claimed_cues) <= set(source.parameters.nist_cues):
+            raise AgentValidationError(ValidationIssue.CLAIMED_CUES)
         if source.previous is not None and source.refinement_scope == "main_body":
             data = source.previous.slots.model_dump(mode="json")
             data["main"]["body_text"] = candidate.main.body_text

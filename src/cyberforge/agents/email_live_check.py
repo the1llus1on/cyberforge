@@ -85,6 +85,7 @@ def run_check(gateway, emit=print) -> bool:
                     "stage": stage,
                     "status": result.status,
                     "error": result.error,
+                    "validation_issue": result.validation_issue,
                     "contract_valid": result.draft is not None,
                     "protected_fields_preserved": protected,
                     "telemetry": [
@@ -99,6 +100,7 @@ def run_check(gateway, emit=print) -> bool:
                                 "error",
                                 "status",
                                 "local_validation",
+                                "validation_issue",
                                 "schema_version",
                                 "elapsed_seconds",
                                 "usage",

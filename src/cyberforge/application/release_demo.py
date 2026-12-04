@@ -16,7 +16,7 @@ LESSON = "lesson-v1"
 
 
 def prepare_demo_profile(
-    container: PrivateProfile, *, initialize: bool
+    container: PrivateProfile, *, initialize: bool, interactive: bool = False
 ) -> PrivateProfile:
     """Perform explicit setup while the caller holds the container process lock."""
     active = container.root / LESSON
@@ -24,8 +24,9 @@ def prepare_demo_profile(
     if active.exists():
         return PrivateProfile(active)
     if not initialize:
+        flag = "--interactive-profile" if interactive else "--demo-profile"
         raise ApplicationError(
-            "Демонстрацію ще не підготовлено. Запустіть з --demo-profile --init-demo."
+            f"Профіль ще не підготовлено. Запустіть з {flag} --init-demo."
         )
     draft = container.directory("seed-" + uuid4().hex)
     try:
