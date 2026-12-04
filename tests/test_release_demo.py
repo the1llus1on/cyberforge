@@ -2,6 +2,9 @@
 
 import json
 import socket
+import sqlite3
+import subprocess
+import sys
 from decimal import Decimal
 from pathlib import Path
 
@@ -117,3 +120,58 @@ def test_versioned_demo_reproducible_with_private_random_credentials(
     assert first_keys.keys() == second_keys.keys()
     assert all(first_keys[key] != second_keys[key] for key in first_keys)
     assert sentinel.read_text() == "normal profile state"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows profile entry point")
+def test_windows_default_startup_and_reopen(tmp_path):
+    # Real Qt window and production main; redirect only the Qt data directory.
+    script = """
+import sys
+from PySide6.QtCore import QStandardPaths, QTimer
+from cyberforge.ui.shell import MainWindow
+from cyberforge.main import main
+QStandardPaths.writableLocation = lambda _: sys.argv[1]
+show = MainWindow.show
+def opened(window):
+    show(window)
+    assert window.emails.interactive
+    settings = window.emails.provider_settings
+    if settings.path.exists():
+        assert "openai/gpt-oss-120b" in window.scenario_page.email_page.provider.text()
+        assert "openai/gpt-oss-120b" in window.scenario_page.web_page.provider.text()
+    else:
+        import json
+        from pydantic import SecretStr
+        from unittest.mock import Mock
+        accounts = window.accounts
+        credentials = settings.profile.root / "demo-credentials.json"
+        password = json.loads(credentials.read_bytes())["Administrator_demo"]
+        token = accounts.login("Administrator_demo", password)
+        settings._store_factory = lambda _: Mock(read=lambda _: SecretStr("fixture"))
+        settings.replace_key(token, "groq", SecretStr("fixture"))
+        settings.activate(token, "groq", "openai/gpt-oss-120b")
+        accounts.logout(token)
+    QTimer.singleShot(10, window.close)
+MainWindow.show = opened
+raise SystemExit(main(sys.argv[2:]))
+"""
+
+    def launch(*args):
+        subprocess.run(
+            [sys.executable, "-c", script, str(tmp_path), *args], check=True, timeout=90
+        )
+
+    launch()
+    profile = tmp_path / "CyberForge-interactive-v1" / "lesson-v1"
+    credentials = (profile / CREDENTIALS_NAME).read_bytes()
+    database = profile / "cyberforge.sqlite3"
+    with sqlite3.connect(database) as db:
+        assert db.execute("select count(*) from users").fetchone() == (7,)
+        assert db.execute("select count(*) from learning_groups").fetchone() == (2,)
+        before = list(db.iterdump())
+    launch("--interactive-profile")
+    launch()
+    with sqlite3.connect(database) as db:
+        assert list(db.iterdump()) == before
+    assert (profile / CREDENTIALS_NAME).read_bytes() == credentials
+    assert not (tmp_path / "private").exists()

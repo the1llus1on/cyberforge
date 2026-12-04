@@ -3,7 +3,7 @@
 from collections.abc import Callable
 
 from pydantic import SecretStr
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -21,6 +21,8 @@ from cyberforge.ui.pages import label
 
 
 class ProviderPage(QWidget):
+    settings_changed = Signal()
+
     def __init__(
         self, service: ProviderSettings, token: Callable[[], str | None]
     ) -> None:
@@ -77,6 +79,7 @@ class ProviderPage(QWidget):
         try:
             operation()
             self.refresh()
+            self.settings_changed.emit()
         except ApplicationError as error:
             self.message.setText(str(error))
         else:
@@ -122,11 +125,16 @@ class ProviderPage(QWidget):
     def refresh(self) -> None:
         try:
             profile, provider, model, saved = self.service.status(self.token())
+            active = self.service.active_route()
             revision = self.service.active_revision(self.token())
         except ApplicationError as error:
             self.status.setText(str(error))
             return
-        route = f"{provider} / {model}" if provider else "Mock"
+        route = (
+            f"{provider} / {model}"
+            if provider
+            else ("Mock / mock-v1" if active else "не обрано")
+        )
         names = ", ".join(saved) or "немає"
         self.status.setText(
             f"Активний режим: {route}\nКлючі збережено для: {names}\nПрофіль: {profile}"

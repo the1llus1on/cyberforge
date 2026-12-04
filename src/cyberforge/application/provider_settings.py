@@ -32,6 +32,7 @@ class _Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     profile_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     revisions: dict[CloudProvider, str] = Field(default_factory=dict)
+    mock_selected: bool = False
     provider: CloudProvider | None = None
     model: str | None = None
 
@@ -163,7 +164,11 @@ class ProviderSettings:
                     raise ApplicationError(_NO_KEY)
             self._save(
                 state.model_copy(
-                    update={"provider": provider, "model": model if provider else None}
+                    update={
+                        "provider": provider,
+                        "model": model if provider else None,
+                        "mock_selected": provider is None,
+                    }
                 )
             )
 
@@ -190,22 +195,23 @@ class ProviderSettings:
             route = self._active_key(token, Role.ADMINISTRATOR)
             return route[3] if route else None
 
-    def active_route(self) -> tuple[Provider, str]:
+    def active_route(self) -> tuple[Provider, str] | None:
         with self.guard:
-            try:
-                state = self._load()
-                if state and state.provider and state.model:
-                    self._validate(state.provider, state.model)
-                    return Provider(state.provider), state.model
-            except ApplicationError:
-                pass
-            return Provider.MOCK, "mock-v1"
+            state = self._load()
+            if state and state.provider:
+                self._validate(state.provider, state.model or "")
+                return Provider(state.provider), state.model
+            if state and state.mock_selected:
+                return Provider.MOCK, "mock-v1"
+            return None
 
     def constructor_gateway(self, token: str | None):
         with self.guard:
             route = self._active_key(token, Role.INSTRUCTOR, Role.ADMINISTRATOR)
             if route is None:
-                return create_gateway()
+                if self.active_route() == (Provider.MOCK, "mock-v1"):
+                    return create_gateway()
+                raise ApplicationError("Адміністратор має активувати провайдера.")
             _, provider, model, _, key = route
             return create_gateway(
                 self._config(provider, model, key), limiter=self.limiter

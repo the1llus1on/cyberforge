@@ -27,6 +27,7 @@ from cyberforge.domain.accounts import ApplicationError, Role
 from cyberforge.domain.scenarios import Scenario, ScenarioStatus
 from cyberforge.llm.contracts import (
     GenerationError,
+    MaterialGenerator,
     Provider,
     ScenarioContextV1,
 )
@@ -102,11 +103,9 @@ class EmailMaterialService:
         self.interactive = interactive
         self.provider_settings = provider_settings
 
-    def selected_route(self) -> tuple[Provider, str]:
+    def selected_route(self) -> tuple[Provider, str] | None:
         if self.provider_settings is not None:
-            route = self.provider_settings.active_route()
-            if route[0] != Provider.MOCK:
-                return route
+            return self.provider_settings.active_route()
         return self.gateway.config.provider, self.gateway.config.model
 
     def generation_gateway(self, token: str | None) -> LLMGateway:
@@ -119,21 +118,25 @@ class EmailMaterialService:
 
     @property
     def available(self) -> bool:
-        return (
-            self.demo or self.interactive or self.selected_route()[0] != Provider.MOCK
+        try:
+            route = self.selected_route()
+        except ApplicationError:
+            return False
+        return self.demo or bool(
+            route and (self.interactive or route[0] != Provider.MOCK)
         )
 
     @property
     def provider_label(self) -> str:
-        if self.demo or (
-            self.interactive and self.selected_route()[0] == Provider.MOCK
-        ):
-            return (
-                "Офлайн-демо · MockLLMProvider · синтетичний шаблон, без AI та мережі"
-            )
-        if not self.available:
-            return "Офлайн: генерацію не налаштовано. Для демонстрації: --email-demo."
-        provider, model = self.selected_route()
+        try:
+            route = self.selected_route()
+        except ApplicationError as error:
+            return str(error)
+        if self.demo or (self.interactive and route and route[0] == Provider.MOCK):
+            return "Офлайн-демо · MockLLMProvider / mock-v1 · без AI та мережі"
+        if route is None or route[0] == Provider.MOCK:
+            return "Генерацію не налаштовано. Активуйте провайдера."
+        provider, model = route
         return f"Хмарна генерація · {provider.value} / {model}"
 
     @staticmethod
@@ -265,6 +268,9 @@ class EmailMaterialService:
             if result.draft is None or result.status != "pending_review":
                 raise result.failure()
             payload = result.draft.model_dump(mode="json")
+            payload["generator"] = MaterialGenerator.from_response(
+                result.telemetry[-1]
+            ).model_dump(mode="json")
             payload["instructor_sender_name"] = (
                 previous.instructor_sender_name if previous else None
             )

@@ -102,7 +102,7 @@ class WebScenarioAgentV2(SpecializedAgent):
         data["parameters"] = source.parameters.model_dump(
             mode="json", exclude={"generation_parameters", "legacy_nist_cues"}
         )
-        data["email"] = source.email.model_dump(mode="json")
+        data["email"] = source.email.model_dump(mode="json", exclude={"generator"})
         data["previous"] = (
             source.previous.page.model_dump(mode="json") if source.previous else None
         )

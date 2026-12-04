@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from cyberforge.agents.contracts import EmailDraftV2
+from cyberforge.agents.contracts import EmailContentV2
 from cyberforge.application.web_materials import WebMaterialService
 from cyberforge.domain.accounts import ApplicationError, Role
 from cyberforge.domain.scenarios import Scenario
@@ -26,7 +26,7 @@ from cyberforge.scenario_integration.contracts import (
     RubricDefinitionV1,
     ScenarioLinkV1,
 )
-from cyberforge.web.contracts import WebDraftV3, fingerprint
+from cyberforge.web.contracts import WebContentV3, WebDraftV3, fingerprint
 
 INVALID = (ValidationError, GenerationError, ValueError, TypeError, AttributeError)
 
@@ -40,8 +40,8 @@ def decoded(contract, payload):
 class IntegrationState:
     scenario: Scenario
     version_id: int
-    email: EmailDraftV2 | None
-    web: WebDraftV3 | None
+    email: EmailContentV2 | None
+    web: WebContentV3 | None
     link: ScenarioLinkV1 | None
     rubric: RubricDefinitionV1 | None
     checks: tuple[ReadinessCheckV1, ...]
@@ -102,6 +102,10 @@ class ScenarioIntegrationService:
         link_row = db.get(ScenarioLinkRecord, version.id)
         rubric_row = db.get(RubricDefinitionRecord, version.id)
         email, binding = self.webs._email(db, version, current)
+        if email is not None:
+            email = EmailContentV2.model_validate_json(
+                email.model_dump_json(exclude={"generator"})
+            )
         checks = [
             check(
                 "email",
@@ -123,7 +127,9 @@ class ScenarioIntegrationService:
                     or web_row.source_digest != value.source_digest
                 ):
                     raise ValueError("web_metadata")
-                web = value
+                web = WebContentV3.model_validate_json(
+                    value.model_dump_json(exclude={"generator"})
+                )
             except INVALID:
                 pass
         checks.append(

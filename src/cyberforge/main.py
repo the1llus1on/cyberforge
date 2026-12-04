@@ -71,7 +71,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     profiles.add_argument(
         "--demo-profile", action="store_true", help="Окремий навчальний профіль Windows"
     )
+    profiles.add_argument(
+        "--private-profile",
+        action="store_true",
+        help="Відкрити стандартний приватний профіль Windows",
+    )
     args = parser.parse_args(argv)
+    if sys.platform == "win32" and not any(vars(args).values()):
+        args.interactive_profile = True
+    if args.private_profile and (sys.platform != "win32" or args.database):
+        parser.error("--private-profile потребує стандартного сховища Windows.")
     if args.smoke_result and not args.smoke_test:
         parser.error("--smoke-result використовується лише з --smoke-test.")
     packaged = getattr(sys, "frozen", False)
@@ -179,7 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     lifetime.enter_context(container.acquire())
                     profile = prepare_demo_profile(
                         container,
-                        initialize=args.init_demo,
+                        initialize=args.init_demo or args.interactive_profile,
                         interactive=args.interactive_profile,
                     )
                     if args.init_demo:

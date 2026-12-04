@@ -221,6 +221,8 @@ def test_interactive_mock_and_vault_switch(scenario_env, tmp_path, monkeypatch):
     )
     scenario = env.service.create(teacher, dict(topic="Гурток", difficulty="beginner"))
     workspace = emails.load(teacher, scenario)
+    assert not emails.available
+    settings.activate(admin, None, None)
     emails.save(teacher, workspace, emails.generate(teacher, workspace))
     web = WebMaterialService(emails)
     assert web.generate(teacher, web.load(teacher, scenario), preset="notice")
@@ -240,3 +242,123 @@ def test_interactive_mock_and_vault_switch(scenario_env, tmp_path, monkeypatch):
         web.generate(teacher, web.load(teacher, scenario), preset="notice")
     settings.activate(admin, None, None)
     assert web.generate(teacher, web.load(teacher, scenario), preset="notice")
+
+
+def test_provider_switch_in_window_with_sdk_transports(
+    qtbot, scenario_env, tmp_path, monkeypatch
+):
+    import httpx
+    from pydantic import SecretStr
+
+    from cyberforge.application.provider_settings import ProviderSettings
+    from cyberforge.llm.factory import create_gateway
+    from cyberforge.persistence.profile import PrivateProfile
+    from cyberforge.ui.shell import MainWindow
+    from tests.test_advisory_integration import InMemoryStore
+    from tests.test_llm_groq import payload
+
+    env = scenario_env
+    profile = PrivateProfile(tmp_path / "interactive")
+    vault = InMemoryStore()
+    settings = ProviderSettings(env.accounts, profile, lambda _: vault)
+    emails = EmailMaterialService(
+        env.service, create_gateway(), interactive=True, provider_settings=settings
+    )
+    web = WebMaterialService(emails)
+    window = MainWindow(env.accounts, emails, web, provider_settings=settings)
+    qtbot.addWidget(window)
+    window.show()
+    panel = window.provider_page
+    ep, wp = window.scenario_page.email_page, window.scenario_page.web_page
+    calls = []
+    fixture = ScriptedConstructor(None)
+
+    def transport(_, request):
+        body = json.loads(request.content)
+        groq = request.url.host == "api.groq.com"
+        assert groq or request.url.host == "generativelanguage.googleapis.com"
+        prompt = body["messages"][0]["content"] if groq else body["input"]
+        data = json.loads(
+            prompt.split("BEGIN_UNTRUSTED_JSON\n")[1].split("\nEND_UNTRUSTED_JSON")[0]
+        )
+        email = "email_binding" not in data and "preset" not in data
+        common = dict(
+            schema_version="email-slots-v1" if email else "web-slots-v2",
+            context_token=data["context_token"],
+            internal_resource_id=data["context"]["internal_resource_id"],
+        )
+        content = json.dumps((fixture.email if email else fixture.web)(data, common))
+        calls.append((groq, email))
+        response = (
+            payload(content)
+            if groq
+            else dict(
+                status="completed",
+                model="gemini-4-hydrogen",
+                steps=[
+                    dict(type="model_output", content=[dict(type="text", text=content)])
+                ],
+            )
+        )
+        return httpx.Response(200, json=response)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", transport)
+    for provider, model in [
+        (Provider.MOCK, "mock-v1"),
+        (Provider.GROQ, "openai/gpt-oss-120b"),
+        (Provider.GEMINI, "gemini-4-hydrogen"),
+        (Provider.MOCK, "mock-v1"),
+    ]:
+        admin = env.accounts.login("admin", env.password)
+        window._authenticated(admin)
+        panel.provider.setCurrentIndex(panel.provider.findData(provider))
+        panel.model.setCurrentText(model)
+        if provider != Provider.MOCK:
+            settings.replace_key(admin, provider.value, SecretStr("fixture"))
+        panel._activate()
+        assert all(model in p.provider.text() for p in (ep, wp))
+        window._signed_out()
+        teacher = env.accounts.login("teacher", env.password)
+        window._authenticated(teacher)
+        scenario = env.service.create(
+            teacher, dict(topic="Гурток", difficulty="beginner")
+        )
+        ep.open(scenario, editable=True)
+        draft = emails.generate(teacher, ep.workspace)
+        assert draft.generator.provider == provider
+        emails.save(teacher, ep.workspace, draft)
+        ep.open(scenario, editable=True)
+        assert model in ep.provider.text().split("Остання генерація: ")[1]
+        wp.open(scenario, editable=True)
+        page = web.generate(teacher, wp.workspace, preset="notice")
+        assert page.generator.provider == provider
+        if provider != Provider.MOCK:
+            assert (
+                web.generate(
+                    teacher,
+                    wp.workspace,
+                    previous=page,
+                    refinement="Уточніть заголовок.",
+                    refinement_scope="component",
+                    selected_component="notice",
+                    preset="notice",
+                ).generator
+                == page.generator
+            )
+            assert (
+                emails.generate(
+                    teacher,
+                    ep.workspace,
+                    previous=draft,
+                    refinement="Скоротіть текст.",
+                    refinement_scope="main_body",
+                ).generator
+                == draft.generator
+            )
+        assert ProviderSettings(
+            env.accounts, profile, lambda _: vault
+        ).active_route() == (provider, model)
+        window._signed_out()
+    assert calls == [
+        (groq, email) for groq in (True, False) for email in (True, False, False, True)
+    ]

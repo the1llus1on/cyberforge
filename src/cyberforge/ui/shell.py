@@ -307,12 +307,20 @@ class MainWindow(QMainWindow):
             self.pages[view] = page
             self.containers[view] = scroll
             self.workspace.addWidget(scroll)
+        if self.provider_page is not None:
+            self.provider_page.settings_changed.connect(
+                self._refresh_constructor_routes
+            )
         body.addWidget(self.workspace, 1)
         self.session_timer = QTimer(self)
         self.session_timer.setInterval(1000)
         self.session_timer.timeout.connect(self._sync_session)
         self.session_timer.start()
         self._render()
+
+    def _refresh_constructor_routes(self):
+        self.scenario_page.email_page.refresh_provider()
+        self.scenario_page.web_page.refresh_provider()
 
     def _authenticated(self, token: str) -> None:
         self.analytics_page.invalidate()
@@ -321,6 +329,7 @@ class MainWindow(QMainWindow):
         self.scenario_page.email_page.invalidate()
         self.scenario_page.web_page.invalidate()
         self._token = token
+        self._refresh_constructor_routes()
         self.authentication_state = AuthenticationState.AUTHENTICATED
         self.navigation.reset()
         if self._refresh_profile():

@@ -157,6 +157,30 @@ class GenerationTelemetry(Contract):
     provider_diagnostics: ProviderDiagnostics | None = None
 
 
+class MaterialGenerator(Contract):
+    provider: Provider
+    model: str | None = Field(
+        default=None, max_length=200, pattern=r"^[A-Za-z0-9._:/-]+$"
+    )
+
+    @classmethod
+    def from_response(cls, telemetry: GenerationTelemetry):
+        import re
+
+        name = telemetry.actual_model
+        if telemetry.provider == Provider.MOCK:
+            name = telemetry.effective_model
+        return cls(
+            provider=telemetry.provider,
+            model=name
+            if name and re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", name)
+            else None,
+        )
+
+    def label(self) -> str:
+        return f"{self.provider.value} / {self.model or 'модель не вказана'}"
+
+
 class GenerationResult(Contract):
     text: str = Field(repr=False, exclude=True)
     structured: BaseModel | None = Field(default=None, repr=False, exclude=True)

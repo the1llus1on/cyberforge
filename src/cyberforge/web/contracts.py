@@ -11,7 +11,7 @@ from pydantic import ConfigDict, Field, model_validator
 
 from cyberforge.agents.contracts import EmailDraftV2, ScenarioInputV1, resource_id
 from cyberforge.domain.scenarios import ScenarioParameters
-from cyberforge.llm.contracts import Contract, ScenarioContextV1
+from cyberforge.llm.contracts import Contract, MaterialGenerator, ScenarioContextV1
 
 ComponentType = Literal[
     "header", "hero", "text", "cards", "notice", "form", "actions", "document", "footer"
@@ -387,7 +387,7 @@ def fingerprint(value: dict) -> str:
 
 
 def email_digest(email: EmailDraftV2) -> str:
-    payload = email.model_dump(mode="json")
+    payload = email.model_dump(mode="json", exclude={"generator"})
     payload["slots"].pop("context_token", None)
     return fingerprint(payload)
 
@@ -415,7 +415,7 @@ def source_digest(
     )
 
 
-class WebDraftV3(Contract):
+class WebContentV3(Contract):
     schema_version: Literal["web-draft-v3"] = "web-draft-v3"
     renderer_version: Literal["web-renderer-v1"] = "web-renderer-v1"
     scenario_id: int = Field(ge=1)
@@ -442,6 +442,14 @@ class WebDraftV3(Contract):
         ):
             raise ValueError("web_source_binding")
         return self
+
+
+class WebDraftV3(WebContentV3):
+    """Constructor envelope; generator identity is outside published content."""
+
+    generator: MaterialGenerator | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class WebInputV2(ScenarioInputV1):

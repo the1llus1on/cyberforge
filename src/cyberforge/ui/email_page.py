@@ -182,7 +182,17 @@ class EmailPage(QWidget):
         self.status.setText(state)
         self.state_changed.emit(state)
 
+    def refresh_provider(self):
+        text = f"Активний режим: {self.service.provider_label}"
+        if self.draft:
+            generator = self.draft.generator
+            text += "\nОстання генерація: " + (
+                generator.label() if generator else "походження невідоме"
+            )
+        self.provider.setText(text)
+
     def _controls(self) -> None:
+        self.refresh_provider()
         writable = self.workspace is not None and self.editable and not self.stale
         self.generate_button.setText(
             "Перегенерувати" if self.draft is not None else "Згенерувати"

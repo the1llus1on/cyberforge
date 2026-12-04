@@ -22,7 +22,10 @@ def prepare_demo_profile(
     active = container.root / LESSON
     container.validate(active, directory=True, missing=True)
     if active.exists():
-        return PrivateProfile(active)
+        existing = PrivateProfile(active)
+        existing.validate(existing.database)
+        existing.validate(existing.root / CREDENTIALS_NAME)
+        return existing
     if not initialize:
         flag = "--interactive-profile" if interactive else "--demo-profile"
         raise ApplicationError(

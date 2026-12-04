@@ -19,7 +19,7 @@ from cyberforge.application.policy_evidence import trusted_registry_dacl
 from cyberforge.application.provider_settings import ProviderSettings
 from cyberforge.application.topic_advisory import TopicAdvisory
 from cyberforge.domain.accounts import AccessDenied
-from cyberforge.llm.contracts import ErrorCategory, GenerationError, Provider
+from cyberforge.llm.contracts import ErrorCategory, GenerationError
 from cyberforge.llm.topic_transport import ENDPOINTS, MODE, send_topic_request
 from cyberforge.llm.windows_credentials import WindowsCredentialStore
 from cyberforge.persistence.profile import PrivateProfile
@@ -76,9 +76,9 @@ def workflow(request, publication_env, tmp_path):  # noqa: F811
     profile = PrivateProfile(tmp_path / "protected")
     settings = ProviderSettings(env.accounts, profile, lambda _: vault)
     admin = env.tokens["admin"]
-    assert settings.active_route()[0] is Provider.MOCK
+    assert settings.active_route() is None
     settings.replace_key(admin, provider, SecretStr(SAMPLE))
-    assert settings.active_route()[0] is Provider.MOCK
+    assert settings.active_route() is None
     settings.activate(admin, provider, model)
     profile_id, _, _, revision, _ = settings.advisory_key(env.token)
     host, path = ENDPOINTS[provider]
