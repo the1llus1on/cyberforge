@@ -7,13 +7,14 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 from pydantic import BaseModel, Field, ValidationError
 
-from cyberforge.agents.prompts import build_prompt
+from cyberforge.agents.prompts import EMAIL_PROMPT_VERSION, build_prompt
 from cyberforge.llm.contracts import (
     Contract,
     ErrorCategory,
     GenerationError,
     GenerationTelemetry,
     Provider,
+    ValidationIssue,
 )
 from cyberforge.llm.factory import configured_request
 from cyberforge.llm.gateway import LLMGateway
@@ -28,8 +29,23 @@ class AgentResult[T: BaseModel](Contract):
     generation_count: int = Field(ge=0, le=2)
     prompt_version: str
     telemetry: tuple[GenerationTelemetry, ...] = ()
+    validation_issue: ValidationIssue | None = None
     # This state is not an interactive approval/checkpoint protocol.
     publication_allowed: Literal[False] = False
+
+    def failure(self) -> GenerationError:
+        last = self.telemetry[-1] if self.telemetry else None
+        return GenerationError(
+            self.error or ErrorCategory.VALIDATION,
+            diagnostics=last.provider_diagnostics if last else None,
+            validation_issue=self.validation_issue,
+        )
+
+
+class AgentValidationError(ValueError):
+    def __init__(self, issue: ValidationIssue):
+        self.issue = issue
+        super().__init__(issue.value)
 
 
 class State(TypedDict):
@@ -40,6 +56,7 @@ class State(TypedDict):
     error: ErrorCategory | None
     repairable: bool
     telemetry: tuple[GenerationTelemetry, ...]
+    validation_issue: ValidationIssue | None
 
 
 class SpecializedAgent:
@@ -66,9 +83,7 @@ class SpecializedAgent:
     @property
     def prompt_version(self) -> str:
         return (
-            f"{self.kind}-prompt-v3"
-            if self.kind == "email"
-            else f"{self.kind}-prompt-v1"
+            EMAIL_PROMPT_VERSION if self.kind == "email" else f"{self.kind}-prompt-v1"
         )
 
     @staticmethod
@@ -119,6 +134,7 @@ class SpecializedAgent:
             return {
                 "candidate": response.structured,
                 "error": None,
+                "validation_issue": None,
                 "repairable": False,
                 "count": state["count"] + 1,
                 "telemetry": (*state["telemetry"], response.telemetry),
@@ -127,6 +143,7 @@ class SpecializedAgent:
             return {
                 "candidate": None,
                 "error": exc.category,
+                "validation_issue": exc.validation_issue,
                 "repairable": exc.category == ErrorCategory.VALIDATION,
                 "count": state["count"] + 1,
                 "telemetry": (
@@ -139,6 +156,7 @@ class SpecializedAgent:
             return {
                 "candidate": None,
                 "error": ErrorCategory.REQUEST,
+                "validation_issue": None,
                 "repairable": False,
                 "count": state["count"],
             }
@@ -159,10 +177,15 @@ class SpecializedAgent:
             }
         except GenerationError as exc:
             return {"draft": None, "error": exc.category, "repairable": False}
-        except (ValidationError, ValueError, TypeError, AttributeError):
+        except (ValidationError, ValueError, TypeError, AttributeError) as exc:
             return {
                 "draft": None,
                 "error": ErrorCategory.VALIDATION,
+                "validation_issue": (
+                    exc.issue
+                    if isinstance(exc, AgentValidationError)
+                    else ValidationIssue.AGENT_RULE
+                ),
                 "repairable": True,
             }
 
@@ -202,6 +225,7 @@ class SpecializedAgent:
                     "error": None,
                     "repairable": False,
                     "telemetry": (),
+                    "validation_issue": None,
                 },
                 config={"recursion_limit": 6, "callbacks": []},
             )
@@ -212,4 +236,5 @@ class SpecializedAgent:
                 generation_count=result["count"],
                 prompt_version=self.prompt_version,
                 telemetry=result["telemetry"],
+                validation_issue=result["validation_issue"],
             )

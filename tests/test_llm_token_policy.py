@@ -73,7 +73,9 @@ def test_real_sdk_initial_and_refinement_requests(
         token = data.pop("context_token")
         previous = data.pop("previous", None)
         if previous is not None:
-            assert previous == first
+            assert previous == {
+                key: value for key, value in first.items() if key != "context_token"
+            }
             if code is not None:
                 return httpx.Response(
                     400,

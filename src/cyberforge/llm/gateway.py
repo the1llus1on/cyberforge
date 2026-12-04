@@ -22,12 +22,40 @@ from cyberforge.llm.contracts import (
     Provider,
     ProviderResponse,
     Usage,
+    ValidationIssue,
 )
 from cyberforge.llm.limits import RateLimiter
 from cyberforge.llm.schemas import groq_output_schema
 
 RETRYABLE = {ErrorCategory.TIMEOUT, ErrorCategory.UNAVAILABLE, ErrorCategory.RATE_LIMIT}
 FALLBACK_ALLOWED = {ErrorCategory.TIMEOUT, ErrorCategory.UNAVAILABLE}
+LOCAL_RULE_ISSUES = {
+    issue.value: issue
+    for issue in (
+        ValidationIssue.INCOMPATIBLE_COMPONENT_PROPERTY,
+        ValidationIssue.COMPONENT_COUNT,
+        ValidationIssue.COMPONENT_ORDER,
+        ValidationIssue.DUPLICATE_COMPONENT_ID,
+        ValidationIssue.TEXT_BOUNDS,
+        ValidationIssue.DISPLAY_URL_SYNTAX,
+    )
+}
+
+
+def _validation_issue(error: ValidationError) -> ValidationIssue:
+    # A field path or validator message can include model-controlled text.
+    # Export only a fixed code, with no input, locations, or messages.
+    for detail in error.errors(include_input=False, include_url=False):
+        if detail["type"] == "json_invalid":
+            return ValidationIssue.INVALID_JSON
+        if detail["type"] == "value_error":
+            rule = detail.get("ctx", {}).get("error")
+            if type(rule) is ValueError and len(rule.args) == 1:
+                code = rule.args[0]
+                if isinstance(code, str) and code in LOCAL_RULE_ISSUES:
+                    return LOCAL_RULE_ISSUES[code]
+            return ValidationIssue.LOCAL_RULE
+    return ValidationIssue.WIRE_SCHEMA
 
 
 class LLMProvider(Protocol):
@@ -49,7 +77,12 @@ class GenerationFailure(GenerationError):
         telemetry: GenerationTelemetry,
         retry_after: float | None = None,
     ):
-        super().__init__(category, retry_after, telemetry.provider_diagnostics)
+        super().__init__(
+            category,
+            retry_after,
+            telemetry.provider_diagnostics,
+            validation_issue=telemetry.validation_issue,
+        )
         self.telemetry = telemetry
 
 
@@ -63,12 +96,19 @@ class LLMGateway:
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[], float] = random.random,
         sink: TelemetrySink | None = None,
+        limiter: RateLimiter | None = None,
     ) -> None:
         self.config = config
         self._providers = dict(providers)
         self._clock, self._sleep, self._jitter = clock, sleep, jitter
-        self._limiter = RateLimiter(config.limits, clock)
+        self._limiter = limiter or RateLimiter(config.limits, clock)
         self._sink = sink
+
+    @staticmethod
+    def topic_advisory(request, prepared, key, admit):
+        from cyberforge.llm.topic_transport import send_topic_request
+
+        return send_topic_request(request, prepared, key, admit)
 
     def _backup_for(self, request: GenerationRequest) -> tuple[Provider, str] | None:
         if request.provider == Provider.MOCK:
@@ -102,6 +142,7 @@ class LLMGateway:
         structured = None
         schema_projection = None
         diagnostics = None
+        validation_issue = None
         try:
             if (request.operation == "structured") != (output_type is not None):
                 raise GenerationError(ErrorCategory.CONFIGURATION)
@@ -205,13 +246,17 @@ class LLMGateway:
                         response.text, strict=True
                     )
                     validation = "passed"
-                except ValidationError:
+                except ValidationError as exc:
                     validation = "failed"
-                    raise GenerationError(ErrorCategory.VALIDATION) from None
+                    raise GenerationError(
+                        ErrorCategory.VALIDATION,
+                        validation_issue=_validation_issue(exc),
+                    ) from None
         except GenerationError as exc:
             error = exc.category
             retry_after = exc.retry_after
             diagnostics = exc.diagnostics
+            validation_issue = exc.validation_issue
         except Exception:
             # Unexpected transport/schema implementation details are never exported.
             error = ErrorCategory.TRANSPORT
@@ -238,6 +283,7 @@ class LLMGateway:
             fallback=fallback,
             error=error,
             local_validation=validation,
+            validation_issue=validation_issue,
             provider_diagnostics=diagnostics,
         )
         if self._sink is not None:

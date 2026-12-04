@@ -31,6 +31,23 @@ class ErrorCategory(StrEnum):
     TRANSPORT = "transport"
 
 
+class ValidationIssue(StrEnum):
+    INVALID_JSON = "invalid_json"
+    WIRE_SCHEMA = "wire_schema"
+    LOCAL_RULE = "local_rule"
+    INCOMPATIBLE_COMPONENT_PROPERTY = "incompatible_component_property"
+    COMPONENT_COUNT = "component_count"
+    COMPONENT_ORDER = "component_order"
+    DUPLICATE_COMPONENT_ID = "duplicate_component_id"
+    TEXT_BOUNDS = "text_bounds"
+    DISPLAY_URL_SYNTAX = "display_url_syntax"
+    CONTEXT_TOKEN = "context_token"
+    RESOURCE_ID = "resource_id"
+    SENDER_NAME = "sender_name"
+    CLAIMED_CUES = "claimed_cues"
+    AGENT_RULE = "agent_rule"
+
+
 class GenerationError(Exception):
     """Only normalized categories cross the integration boundary."""
 
@@ -39,10 +56,13 @@ class GenerationError(Exception):
         category: ErrorCategory,
         retry_after: float | None = None,
         diagnostics: "ProviderDiagnostics | None" = None,
+        *,
+        validation_issue: ValidationIssue | None = None,
     ):
         self.category = category
         self.retry_after = retry_after
         self.diagnostics = diagnostics
+        self.validation_issue = validation_issue
         super().__init__(category.value)
 
 
@@ -133,7 +153,32 @@ class GenerationTelemetry(Contract):
     fallback: bool = False
     error: ErrorCategory | None = None
     local_validation: Literal["passed", "failed"] | None = None
+    validation_issue: ValidationIssue | None = None
     provider_diagnostics: ProviderDiagnostics | None = None
+
+
+class MaterialGenerator(Contract):
+    provider: Provider
+    model: str | None = Field(
+        default=None, max_length=200, pattern=r"^[A-Za-z0-9._:/-]+$"
+    )
+
+    @classmethod
+    def from_response(cls, telemetry: GenerationTelemetry):
+        import re
+
+        name = telemetry.actual_model
+        if telemetry.provider == Provider.MOCK:
+            name = telemetry.effective_model
+        return cls(
+            provider=telemetry.provider,
+            model=name
+            if name and re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", name)
+            else None,
+        )
+
+    def label(self) -> str:
+        return f"{self.provider.value} / {self.model or 'модель не вказана'}"
 
 
 class GenerationResult(Contract):

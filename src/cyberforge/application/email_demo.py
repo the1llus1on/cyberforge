@@ -21,7 +21,6 @@ def demo_gateway(source: EmailInputV1) -> LLMGateway:
             "повідомлення. Перевірте відправника та внутрішнє "
             "призначення посилання.\n\n"
             "Це синтетичний приклад. Справжні облікові дані не потрібні."
-            + (f"\n\nІнструкція демо: {source.refinement}" if source.refinement else "")
         ),
     )
     payload = dict(
@@ -53,6 +52,10 @@ def demo_gateway(source: EmailInputV1) -> LLMGateway:
             "open_internal",
         ],
     )
+    if source.previous is not None and source.refinement:
+        payload = source.previous.slots.model_dump(mode="json") | {
+            "context_token": payload["context_token"]
+        }
     return LLMGateway(
         GatewayConfig(
             limits={

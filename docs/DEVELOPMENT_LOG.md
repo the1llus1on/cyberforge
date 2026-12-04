@@ -4385,3 +4385,510 @@ ADR-0012 / SRS Amendment A12 — **APPROVED**. Documentation Review Gate
 і P12-01–P12-18 — **PENDING IMPLEMENTATION VERIFICATION**. Погодження
 документації не закриває фізичне приймання Windows 11 або майбутні
 перевірки пакування, інсталяції та приватності.
+
+## 18.11.2026 — Phase 12 WP1: контракти та цільові перевірки
+
+Власник дозволив WP1–WP5. GitHub MCP підтвердив remote `main` на
+`6cced5766c98ba836aeea395a8fb1ea7743550d7`. Локальний checkout
+збігався з базою і був чистим до створення `feat/phase-12-finalization`.
+
+[Контракти WP1](PHASE_12_WP1_CONTRACTS.md) фіксують український
+каталог, topic-only проєкцію і grounding, локальний policy evidence,
+прив'язку preview та умови startup, vault, backup/restore/upgrade.
+Додано чисті моделі та проєкцію без зміни маршрутів A11, SQLite,
+scoring або Mentor. Вибір fallback детермінований. Наявність
+`NOT_MET` має пріоритет для всього зрізу, а справжній нуль
+лишається джерелом критеріїв.
+
+- Offline Ruff lint і format check — **PASS**.
+- Offline Qt offscreen pytest для WP1, Analytics, Analytics UI, Scoring,
+  Agents, Mentor, Accounts і міграцій evaluation — **245 passed**.
+- Після додавання перевірки повторної валідації payload цільовий
+  `tests/test_topic_advisory.py` — **28 passed**.
+- Незалежна серіалізація контрольного запиту через Perl JSON::PP і
+  OpenSSL SHA-256 дала
+  `a538acc8a598dceeea770d7dc550a04d51c40cba6595783559b22da3009333d8`.
+
+P12-01 та WP1 Contract Freeze Gate — **PENDING INDEPENDENT REVIEW**.
+Цільові тести і контрольний відбиток є інженерними доказами.
+Незалежний огляд контрактів WP1 потрібен до WP2. Підключення provider,
+фізичний Windows, артефакти та CI кандидата очікують відповідних WP.
+
+## 18.11.2026 — Phase 12 WP1: незалежний огляд і Contract Freeze
+
+Власник передав результат незалежного read-only огляду
+[WP1](https://github.com/the1llus1on/cyberforge/commit/a2cfdac6b16352c5e8e506faf010ef2fa280b051):
+**PASS**, відкритих BLOCKER або MAJOR не виявлено. Оглядач читав джерела й
+тести. **245** цільових регресій та **28** перевірок WP1 — результати
+Codex. Локальний і remote SHA звірено. На перевіреному SHA повторно
+пройшли Ruff і **28** перевірок WP1. P12-01 — **CONTRACT REVIEW PASSED**.
+WP1 Contract Freeze Gate — **PASSED**.
+
+WP3 має перевірити автентичність і чинність організаційної політики,
+атомарне одноразове підтвердження та авторизовану внутрішню A11
+проєкцію. Результати тестів оглядачу не приписуються.
+
+## 18.11.2026 — Phase 12 WP2: приватний профіль, startup і SQLite
+
+Новий Windows-профіль створюється з DACL для поточного SID, SYSTEM і
+Administrators. Небезпечні ACL, reparse points, файлові перенаправлення
+та зайнятий профіль блокують startup. GUI створює першого адміністратора
+через чинний транзакційний AccountService після валідації БД. Явний
+development CLI збережено.
+
+Авторизований Administrator може зробити SQLite Online Backup і запланувати
+відновлення після закриття з'єднань. Копія має метадані revision і SHA-256.
+Схему перевірено за міграціями випуску разом з integrity і FK. Перед
+активацією нового стану перевірено й збережено попередній стан. Windows
+утримує дескриптор старого файла, що блокує нові читання й записи, і
+виконує атомарну заміну через FileRenameInfoEx. Аварійний режим зберігає
+пошкоджений головний файл у приватному quarantine; за наявності
+неузгоджених sidecars зупиняється для ручного розгляду. Верифікація
+sha не засвідчує походження резервної копії.
+
+- Ruff lint, format і git whitespace check — **PASS**.
+- WSL offscreen, цільові тести WP2, foundation, Accounts, Accounts UI
+  та evaluation migration — **78 passed**.
+- Окремі цільові перевірки busy backup і concurrent bootstrap — **PASS**.
+- WSLg Wayland, bootstrap GUI — **2 passed**.
+- Нативний Windows build 26300 через interop, CPython 3.13: тимчасовий
+  профіль підтвердив ACL та успадкування, блокування профілю, відмову
+  при відкритому сторонньому SQLite handle й атомарну заміну файла.
+  Це цільова перевірка джерел, без перевірки артефактів або другого SID.
+
+## 18.11.2026 — Phase 12 WP3: vault, організаційна політика й advisory
+
+WP2 додатково перевірено під нативним Windows CPython 3.12.16.
+`test_profile_recovery.py` і `tests/ui/test_bootstrap.py` —
+**16 passed, 1 POSIX-only skipped**, включно зі сторонньою ACL та SQLite
+lifecycle у синтетичних профілях. Другий Windows SID і приймання
+фінальних артефактів очікують WP5.
+
+WP3 додає Windows Credential Manager, рольові сервісні межі й явну
+активацію provider/model. Машинна 64-bit HKLM policy гілка з перевіреним
+owner/DACL є довіреним джерелом організаційного дозволу. Значення
+перевіряється заново, а заміна ключа, відсутній або відкликаний доказ,
+прострочення та невідповідність зрізу блокують мережеву дію. Один
+атомарно спожитий preview надсилає точне показане тіло через вузький
+маршрут LLMGateway. Підтримано Groq і Gemini stateless Interactions,
+без SDK retry/failover на маршруті D12-10. Фоновий результат мусить
+пройти повторну авторизацію. Числовий V1 і Mentor-контракти збережено.
+
+- Ruff і git whitespace check — **PASS**.
+- WSL offscreen advisory, contracts, Analytics/GUI та Gemini regression —
+  **134 passed, 1 native Windows vault skip**.
+- WSL додаткові два випадки timeout/fallback — **2 passed**.
+- Нативний Windows CPython 3.12.16, advisory regression та disposable
+  vault entries — **40 passed**.
+- Обидва provider transports перевірено на контрольованих відповідях.
+  Реальних API викликів і реєстрації політики установи не виконувалось.
+
+## 18.11.2026 — Phase 12 WP4: рецепт Windows build
+
+PyInstaller onedir, pinned hooks і Inno Setup пакують Windows x64 із
+точного Git archive. У runtime додано mutex для безпечної відмови setup
+під час активного екземпляра. Перевірка містить заявлені Qt/WebEngine
+ресурси, Alembic revisions і запуск повного ZIP із кириличного шляху.
+Нативний ISCC 6.7.4 пройшов синтаксичну компіляцію per-user скрипту
+на синтетичному вхідному файлі. Збігається українська локалізація
+компілятора. Окремий Windows Server 2022 job збирає і перевіряє portable.
+SHA-256, підпис, склад і lifecycle мають підтвердитися готовими
+артефактами. [Рецепт випуску](WINDOWS_RELEASE.md).
+
+Нативний Windows 11 Pro build 26300 підтвердив рецепт WP4 на
+`8e74ce4b76593b8a891b09b11b9f696930c63008` під CPython 3.12.16 x64,
+uv 0.13.7, PySide6 6.10.3, PyInstaller 6.22.3 і Inno Setup 6.7.4.
+Перевірено склад onedir, Qt test profile, WebEngine/Alembic smoke з
+розпакованого Unicode-шляху та створення unsigned ZIP/installer.
+Це попередні артефакти для lifecycle comparison. SHA-256 ZIP
+`ea0a58807bb38e795dc8a4770c231ee87cd33d27a67707a0363929103da9b5ed`,
+installer
+`3a935fbc1445c74034ead582f9850bb750597ec2362a449a94780276e9c779a6`.
+
+## 18.11.2026 — Phase 12 WP5: демо й перевірка кандидата
+
+Додано явний `--demo-profile` для окремого захищеного Windows demo v1.
+Синтетичний контент і випадкові паролі створюються за явною командою та
+публікуються разом у приватному каталозі. [Чекліст Windows 11](PHASE_12_WINDOWS_ACCEPTANCE.md)
+фіксує очікувані результати обох шляхів та докази приймання. Exact-HEAD
+CI, manifest і lifecycle smoke мають бути прив'язані до кандидата.
+
+Перед фіксацією кандидата WSL offscreen demo/foundation — **7 passed**,
+включно з двома незалежно створеними v1 профілями, очікуваними
+SAFE_DECLINE/WEB_VISITED, приватними різними паролями та Mock Mentor.
+Новий GUI preview test підтвердив точний текст запиту й окремі дії
+«Залишити локальну пораду» та «Підтвердити й надіслати» — **1 passed**.
+
+Нативний Qt Windows desktop на кандидатові `08db32339f6dc4bbb323b810bc9810b2fbb384ab`:
+повторний WebEngine preview, bootstrap та advisory preview — **4 passed**.
+Перший Windows source запуск із неявним offscreen backend завершився
+Qt abort у repeated preview. Коректний Windows desktop backend пройшов
+ті самі дії без зміни sandbox. Повний build першого кандидата зупинився
+до запуску packaged smoke через регістр ключа SystemRoot у копії
+оточення Python. Виправлено пошук у власному Windows environment mapping.
+
+## 20.11.2026 — PR #19: усунення F12-PR19-01
+
+Виявлення `AppLocalDataLocation/cyberforge.sqlite3` перед bootstrap
+виправляє сценарій оновлення з Phase 11. Пропозиція перенесення за
+замовчуванням відхилена. Windows виключає інші відкриття старих файлів
+до завершення активації. SQLite відкриває лише захищену копію main і WAL,
+відтворює WAL index і формує узгоджений snapshot. Старий rollback
+journal, небезпечний шлях, зайнята БД та конфлікт профілів зупиняють
+перенесення. Alembic працює зі staged copy. Перевіряються ревізія, схема,
+integrity, FK та історичні дані. Оригінал і приватна backup копія
+зберігаються. Локальна квитанція з SHA-256 розрізняє завершене перенесення
+і переривання під час активації.
+Перевірка старого шляху підтримує OWNER RIGHTS, створений CPython
+`mkdir(0700)`, лише коли власником об'єкта є поточний SID. Правила
+DACL нового профілю залишаються суворішими.
+
+Синтетична регресія перевіряє старий пароль, RBAC, групи, публікацію,
+спробу, scoring, Mentor та Analytics. P12-05/07/08 доповнено в
+[чеклісті Windows](PHASE_12_WINDOWS_ACCEPTANCE.md). Пакетний smoke
+використовує окремий Qt test profile. Результати CI та хеші кандидата
+записуються в Draft PR #19 після верифікації точного SHA.
+Контрольовані тести Groq/Gemini не викликають мережу. Live probe —
+**NOT VERIFIED**. Фізичне приймання — **PENDING**.
+
+## 20.11.2026 — PR #19: підготовка фізичного приймання Windows 11
+
+Власник підтвердив незалежний огляд F12-PR19-01 як **RESOLVED**.
+GitHub MCP підтвердив три успішні jobs run 44758545490 для Draft PR #19
+на `550f2a276acbed25cb5b9c9c00802567035c2e8c`. Наведені власником
+результати для Linux і Windows Server 2022 — по 1 466 passed, 4 skipped.
+Окремо пройшли Windows packaging і portable smoke.
+
+На фізичному Windows 11 Pro x64 build 26300 повторно прочитано manifest,
+обчислено обидва SHA-256 та перевірено archive/lockfile provenance,
+розміри й unsigned статус. Пакетний smoke використав ізольований
+Qt test profile, системний PATH і Unicode-шлях. Defender real-time
+protection увімкнено. Інтерактивний SmartScreen, стандартний користувач,
+другий SID, фізичний DPI/keyboard/GPU та повні проходження власником
+залишаються в [матриці P12-01–18](PHASE_12_WINDOWS_ACCEPTANCE.md).
+
+Нативний lifecycle зі scoped Qt профілем — PASS. Підтверджено
+per-user install, active-process refusal, upgrade із `7fc4ec2c4b5f`,
+uninstall/reinstall, targets ярликів і збереження SQLite, backup,
+settings та disposable Credential Manager запису. Пакети відмовили
+без згоди та повторно відкрили мігровану БД ревізії 0008 після імпорту.
+Нативний pytest на точному архіві — **90 passed, 1 skipped**. Додаткові
+WebEngine, clipboard, renderer restart та junction — **27 passed,
+1 failed** (OpenClipboard contention), ізольований повтор — **1 passed**.
+
+F12-PR19-02 задокументовано відповідно до ADR-0012 §6 та A12.
+Синтетичного live advisory маршруту з перевіреним походженням джерел
+немає. Runtime та машинну політику не змінено, live викликів не виконано.
+Статус Phase 12 — **REVIEW / PENDING OWNER ACCEPTANCE**.
+
+## 03.12.2026 — PR #19: контекстна генерація Email і Web
+
+Уточнення власника внесено до [плану реалізації](IMPLEMENTATION_PLAN.md)
+та [матриці GEN-01–GEN-12](PHASE_12_WINDOWS_ACCEPTANCE.md#gen-01gen-12--перевірка-конструктора).
+Огляд показав, що агенти вже отримують параметри сценарію, а Web також
+отримує збережений Email. Синтетичний контекст Email містить однакову
+роль відправника й передумову. Його значення входять до provenance та
+перевірок відкриття наявних матеріалів. Поточна якість хмарних чернеток
+очікує спостережень Groq та Gemini на базовому нативному пакеті.
+
+У Mock виправлено початкову композицію «Повідомлення» та відображення
+внутрішньої інструкції в Email і Web. При уточненні офлайн-демо бере
+зміст із робочої чернетки. Компоненти беруть тему з параметрів сценарію
+та текст зі збереженого Email. Додано регресії для п’яти композицій
+і трьох Web scope, перевірено збереження Email при уточненні. Контракти,
+промпти, формат сховища та правила безпеки відповідають базовій версії.
+
+Ruff `check .` і `format --check .` пройшли. Цільові регресії сервісів
+Mock — **9 passed**. Регресії уточнення — **30 passed**, включно з
+оновленою перевіркою ручної чернетки Mock та контрольованими відповідями
+для маршруту cloud. Цільові тести конструктора на WSLg Wayland — **3 passed**.
+
+```bash
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/python -m pytest -q tests/test_email_materials.py::test_refinement_keeps_context_and_saved_content_until_save tests/test_web_materials.py::test_offline_composition_shows_scenario_topic tests/test_web_materials.py::test_offline_refinement_preserves_web_content
+.venv/bin/python -m pytest -q tests/test_email_editing.py::test_manual_main_background_save_reopen_and_refine tests/test_llm_token_policy.py tests/test_email_live_check.py
+QT_QPA_PLATFORM=wayland XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir .venv/bin/python -m pytest -q tests/ui/test_email_constructor.py::test_refinement_new_candidate_never_overwrites_and_failed_save_keeps_it tests/ui/test_web_constructor.py::test_open_select_generate_explicit_save_reopen tests/ui/test_web_constructor.py::test_current_manual_draft_in_protected_refinement
+```
+
+Повний локальний набір — **1 474 passed, 4 skipped**. Команда
+`.venv/bin/python -m pytest --collect-only -q --color=no` зібрала 1 478
+тестів у 57 файлах. Запуск `QT_QPA_PLATFORM=offscreen .venv/bin/python -m
+pytest -q` охопив усі файли у шести неперетинних групах з окремими
+тимчасовими профілями й кешами. Chromium зберіг власну ізоляцію.
+Обмежений початковий запуск Qt завершився кодом 133. Результат
+повної перевірки отримано з дозволеним запуском на хості.
+
+Нативний PowerShell підтвердив Windows build 26300. Manifest
+розпакованої програми вказує `550f2a276acbed25cb5b9c9c00802567035c2e8c`.
+GitHub MCP підтвердив відкритий Draft PR #19 до `main` і три успішні
+CI jobs цього базового HEAD. Власник дозволив до восьми live запитів
+на кожного провайдера й готує ізольований Windows-профіль для конструктора.
+Поточний статус live — **NOT VERIFIED**. Phase 12 — **REVIEW**.
+
+### Нативна підготовка базового прогону — 03.12.2026
+
+Windows 11 build 26300. Вихідний ZIP і копія в `Public\Documents`
+перевірені нативним `Get-FileHash` проти manifest для
+`550f2a276acbed25cb5b9c9c00802567035c2e8c`. Розмір 248003787 байтів,
+SHA-256 `52be6aaa2afad91aacbc7e620b2f7575bb99773eac6a2be2959d22af8702fb39`.
+Успадковані правила каталогу надають доступ інтерактивним користувачам.
+Розпакування передбачено в приватний каталог `CFBaseline` після повторної
+перевірки хешу. Робочий Windows-профіль не використовувався для запуску
+програми або створення тестових даних.
+
+`Get-LocalUser -Name CFBaseline` ще не знаходить тестовий акаунт.
+Команду створення запущено зі штатним запитом Windows UAC. Завершення
+очікує локального підтвердження й введення пароля власником.
+Підготовлено [команди запуску та налаштування ролей](PHASE_12_WINDOWS_ACCEPTANCE.md#підготовка-ізольованого-сеансу-windows).
+Відновлено GEN-11 для live Groq і GEN-12 для live Gemini. Попередні
+офлайн-докази збережено окремими записами. Нативний baseline очікує
+підтвердженого сеансу та тестових ключів. Groq 0/8, Gemini 0/8.
+
+## 03.12.2026 — Phase 12: базовий прогін із джерел у WSL
+
+За рішенням власника підготовку окремого Windows-акаунта скасовано.
+Перевірка стану Windows підтвердила відсутність `CFBaseline` і видимих
+процесів його створення.
+Створено приватні `.local/source-baseline/development.sqlite3` та
+`mock.sqlite3` щодо SRS §2.6, кожна із сімома обліковими записами і двома
+групами. Mock має власну готову публікацію для перевірки проходження.
+Обидва хмарні ключі знайдено локально. Всі три варіанти запуску пройшли
+Wayland startup smoke з виходом 0. Для цього кроку викликів API не було.
+
+Для контрольованого запуску використано наявний `main()` і локальний
+launcher із приватним лічильником. Невдалий dispatch також займає
+одне місце. Дев'ята резервація кожного провайдера та запит Mentor
+відхиляються до транспорту. Після завершення зрізу журнал закрито.
+Синтетичні фікстури надсилалися через сервіси конструктора з явною
+конфігурацією і без демо-прапорців. Витрачено Groq 5/8 і Gemini 3/8.
+Одна помилка локального runner виникла перед dispatch уточнення. Після
+виправлення шляху до ID виконано лише перший запит уточнення, без повтору
+раніше надісланих запитів. Докладні оцінки, розмежування етапів валідації
+та невиконані перевірки наведено в
+[матриці GEN-01–GEN-12](PHASE_12_WINDOWS_ACCEPTANCE.md#gen-01gen-12--перевірка-конструктора).
+
+В Email підтверджено пропуск дати й ролі координатора. `email-prompt-v4`
+явно вимагає конкретні сумісні вимоги викладача в основному листі. Для
+`main_body` уточнено копіювання поточного `context_token` та збереження
+захищених полів. Діагностика наявних відмов Web, Groq HTTP 400 і Gemini
+HTTP 503 не встановила причин, які можна виправити підтвердженою зміною.
+Перевірки контракту, розмітки, навігації та збереження діють за чинними
+правилами. Перевірка v4 із live провайдерами залишається PENDING.
+
+WSLg Wayland, `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir`, команда
+`.venv/bin/python -m pytest -q` для `tests/ui/test_accounts_ui.py`,
+`test_scenarios_ui.py`, `test_email_constructor.py`,
+`test_web_constructor.py`, `test_web_security.py`,
+`test_scenario_integration.py`, `test_learner_simulation.py`,
+`test_learner_results.py` і `test_analytics.py` з того самого каталогу —
+**207 passed**. Запуск відбувся зі штатною Chromium-ізоляцією на хості
+після відмови Qt відкрити Wayland у початковій обмеженій сесії. Це
+перевірка за допомогою автоматизованих GUI-тестів у WSLg зі станом коду
+на початок прогону, до зміни промпту v4.
+
+Цільові офлайн перевірки зміненої версії промпту та обох контрольованих
+транспортів, `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
+tests/test_email_live_check.py tests/test_llm_token_policy.py` —
+**29 passed**. GitHub MCP підтвердив Draft PR #19 до `main` і три
+успішні перевірки базового HEAD `550f2a2`. Виправлення v4 локальне.
+
+`UV_CACHE_DIR=.uv-cache uv run --locked --no-sync ruff check .`,
+`uv run --locked --no-sync ruff format --check .` та `git diff --check`
+пройшли. Повний локальний набір для v4 — **1 474 passed, 4 skipped**.
+Команда `uv run --locked --no-sync pytest -q --color=no --collect-only`
+зібрала 1 478 тестів у 57 файлах. Після переривання повільного серійного
+запуску весь набір виконано через `uv run --locked --no-sync pytest -q
+--color=no --basetemp <tmp> <файли групи>` у п'яти неперетинних групах із
+`QT_QPA_PLATFORM=offscreen` та незалежними каталогами XDG. Результати груп —
+337/1, 307/0, 308/2, 266/1 та 256/0 (passed/skipped).
+
+Критерій наскрізного live Email → Web і контрольна перевірка v4
+залишаються PENDING. Phase 12 має статус REVIEW. Draft PR #19 зберігає
+попередній HEAD. Оновлені нативні артефакти та перевірки під наявним
+Windows-акаунтом залишаються наступним етапом після source-приймання.
+
+## 03.12.2026 — Phase 12: діагностика та стабілізація live-конструктора
+
+За збереженими записами Groq №03 і №04 відповіли HTTP 400 з типом
+`invalid_request_error` без збереженого уточнювального коду. №01 та №05
+пройшли gateway з тією самою версією Email-схеми і параметрами. Це
+підтверджує відхилення окремих запитів, але не встановлює конкретну
+несумісність, помилку облікових даних, вичерпання ліміту чи відмову
+безпеки. Форму strict JSON Schema та `max_completion_tokens` звірено з
+[Groq Structured Outputs](https://console.groq.com/docs/structured-outputs)
+і [Groq API Reference](https://console.groq.com/docs/api-reference).
+
+Groq №02 повернув результат, який локальний gateway відхилив під час
+валідації `WebSlotsV2`. У строгій wire-схемі відсутні локальні перевірки
+довжини, композиції та сумісності властивостей. Первинну відхилену
+відповідь і конкретне правило не збережено. Groq №05 пройшов gateway,
+після чого Email-агент відхилив уточнення. Стара проєкція містила
+попередній `context_token` усередині `previous` і поточний у корені.
+Локально відтворено відхилення з неправильним токеном. Який саме
+інваріант спрацював у №05, за даними зрізу встановити неможливо.
+
+Інструкторська дата і роль координатора були у вхідній фікстурі, але
+відсутні в прийнятому Email A. Структурний контракт перевіряв форму
+чернетки; змістову повноту вільного тексту оцінює викладач.
+`email-prompt-v4` зберігає правила повноти й scope та передає лише
+поточний токен для echo. У `web-prompt-v3` явно описано межі заголовка
+вкладки й підписів, склад допустимої інформаційної сторінки та
+представлення конкретних вимог. Нових обмежень збережених матеріалів
+або змін renderer, публікації та скорингу немає.
+
+Gateway класифікує невалідний JSON, невідповідність wire-схемі та
+локальні правила. Агенти додають фіксовані причини для невідповідності
+контексту, ресурсу та інших перевірок Email. Сервіси конструктора
+передають санітизовану категорію далі. У діагностику потрапляють лише
+дозволені коди, без полів довільного тексту, запитів, відповідей і секретів.
+
+Gemini №01–03 повернули HTTP 503 до локальної валідації. Це спостережена
+недоступність маршруту. Точний стан backend, регіону або моделі
+невідомий. Формат `response_format` звірено з
+[Interactions API](https://aistudio.google.com/api-reference/interactions-api),
+класифікацію 503 — з
+[Google API errors](https://aistudio.google.com/docs/api-errors).
+Чинний адаптер використовує стабільний `v1`, підтримує structured output
+і не передає `temperature` для Hydrogen відповідно до документації.
+[Версії Gemini API](https://aistudio.google.com/api-reference/api-versions),
+[міграція на Gemini 4 Hydrogen](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen#migrate-from-gemini-3-8-flash).
+Нових запитів не було.
+
+Цільовий запуск `UV_CACHE_DIR=.uv-cache uv run --offline --locked --no-sync
+pytest -xq --tb=short` для `test_source_constructor.py`,
+`test_email_live_check.py`, `test_llm_token_policy.py`, `test_llm_groq.py`,
+`test_llm_gemini.py`, `test_llm_gateway.py`, `test_email_editing.py` і
+`test_web_materials.py` з каталогу `tests/` — **186 passed**. Новий
+сценарій перевірено контрольованими відповідями обох маршрутів без
+мережі. Локальний Mock зберігає наявні демонстраційні правки.
+Після уточнення, що компактна інформаційна композиція є прикладом,
+повторний цільовий запуск `pytest -q --tb=short` для
+`test_source_constructor.py`, `test_web_generation.py`,
+`test_web_contracts.py` та `test_web_materials.py` — **92 passed**.
+
+Wayland startup smoke для Groq, Gemini і Mock на тимчасових SQLite-копіях
+наявних ізольованих баз завершився з кодом 0 для кожного режиму.
+Початкова спроба в sandbox мала відмову доступу до Wayland-сокета;
+перевірку повторено з доступом до WSLg. Хмарні режими залишалися під
+`baseline-closed`. Це автоматизована перевірка запуску з джерел у WSLg.
+
+Повний офлайн-набір зібрав 1 482 тести в 58 файлах. Команду
+`QT_QPA_PLATFORM=offscreen UV_CACHE_DIR=.uv-cache uv run --offline
+--locked --no-sync pytest -q --color=no --tb=short <файли групи>`
+виконано групами без дублювання результатів. Підсумок —
+**1 478 passed, 4 skipped**. Дві первинні групи завершилися кодом 133
+під час ініціалізації Qt WebEngine у sandbox, ще одна зупинилася на
+очікуванні asyncio і була перервана. Незавершені групи повторено у WSL
+зі штатною ізоляцією Chromium. Підтверджені результати груп — 297/0,
+293/3, 297/0 і 591/1 (passed/skipped). Останній результат охоплює
+об’єднаний повтор двох груп. Редакційне уточнення Web-промпту
+окремо пройшло 92 цільові тести.
+
+`UV_CACHE_DIR=.uv-cache uv run --offline --locked --no-sync ruff check .`,
+`uv run --offline --locked --no-sync ruff format --check .` і
+`git diff --check` пройшли.
+
+GitHub MCP підтвердив, що Draft PR #19 відкритий до `main` на SHA
+`550f2a276acbed25cb5b9c9c00802567035c2e8c`. CI Linux, Windows Server
+2022 і Windows package/portable smoke пройшли для того коміту. Зміни
+стабілізації залишаються в локальному робочому дереві.
+SHA-256 об’єднаного diff `src/` і `tests/` від HEAD, із доданим
+`git diff --no-index --binary -- /dev/null tests/test_source_constructor.py` —
+`bf72e3c2d0812a1b2711dd934c15fc22ecd59246244976d29a63e5805b34c3d2`.
+Phase 12 — **REVIEW**.
+Докази нового інтерактивного live-прогону й фізичне приймання Windows 11
+залишаються відкритими. План і команди запуску наведено у
+[контрольному списку](PHASE_12_WINDOWS_ACCEPTANCE.md#повторна-перевірка-з-джерел-після-дозволу-власника).
+
+## 03.12.2026 — Phase 12: контрольована live-перевірка після стабілізації
+
+Після дозволу власника відкрито окремий журнал
+`.local/source-live-20261203/` з обліком до dispatch. Локальний preflight
+перевірив конфігурації, вхід демонстраційного викладача й початкові
+лічильники без звернень до API. Авторизовані запити виконано через
+штатні сервіси конструктора та SDK.
+
+Groq повернув HTTP 400 для двох звичайних синтетичних листів
+і окремої інформаційної Web-сторінки. Gemini повернув HTTP 503
+на першому листі й був зупинений. Шлюз зафіксував категорії
+`invalid_request` та `unavailable`, з нулем повторів і fallback.
+Локальна валідація не запускалася. Загалом витрачено 4 запити
+з 8 дозволених. Першоджерела обох сеансів розділено, новий сеанс закрито.
+
+Виконані локальні команди `run.py preflight`,
+`run.py groq reopen-b` і `run.py groq preview-b`. Останню виконано
+з `QT_QPA_PLATFORM=wayland` і `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir`.
+Повторне відкриття й preview стосуються лише офлайн-листа сценарію №9.
+Застосунковий код для цієї перевірки не змінювався.
+`git diff --check` пройшов. GitHub MCP підтвердив відкритий Draft PR #19.
+Результати й обмеження внесено до
+[матриці приймання](PHASE_12_WINDOWS_ACCEPTANCE.md#03122026--результат-контрольованого-live-сеансу-після-стабілізації).
+
+## 03.12.2026 — Phase 12: нейтральна діагностика сумісності провайдерів
+
+Окрема утиліта `tools/provider_diagnostics.py` вимірює HTTP dispatch,
+зберігає тільки санітизований результат і допускає рівно один запит
+на погоджений крок. Прямий HTTPX і чинний Gateway порівнюються на
+нейтральному текстовому й JSON-завданні. Контрольована HTTP 503
+відповідь Gemini із `service_unavailable` підтвердила, що чинний
+список дозволених кодів Gateway не зберігає цей код. Утиліта
+фіксує його на транспортному рівні для майбутнього сеансу.
+
+Команда `QT_QPA_PLATFORM=offscreen UV_CACHE_DIR=.uv-cache uv run
+--offline --locked --no-sync pytest -q --tb=short` для
+`test_provider_diagnostic_tool.py`, `test_llm_groq.py`,
+`test_llm_gemini.py`, `test_llm_gateway.py` і `test_llm_diagnostics.py`
+з каталогу `tests/` — **105 passed**. Перевірено серіалізацію
+встановлених SDK, редагування помилок і обмеження dispatch.
+CLI без `--live` відхилив запуск до створення сеансу.
+Ruff lint/format і `git diff --check` пройшли. Diff застосунку
+`src/` збігається зі знімком попереднього live-сеансу.
+
+Нових live-запитів не було. Умови доступу, бюджет і наступний gate
+описано в [інструкції](PHASE_12_PROVIDER_DIAGNOSTICS.md). GitHub MCP
+підтвердив Draft PR #19. Phase 12 — **REVIEW**.
+
+### 03.12.2026 — результат погодженого нейтрального сеансу
+
+Groq пройшов direct text, direct JSON, Gateway text і Gateway JSON
+з HTTP 200 і рівно одним відправленням на крок. Gemini повернув
+HTTP 503 з `service_unavailable` на прямому text запиті. Решту
+кроків Gemini пропущено. Усього 5 запитів, оцінка вартості $0.00561.
+Спостережений 503 виник поза SDK, Gateway і структурованою генерацією.
+Причина попередніх Groq HTTP 400 залишається відкритою.
+Санітизовані докази збережено в окремому закритому журналі
+`.local/provider-diagnostics/phase12-neutral-20261203-01/`.
+Змінено документацію. [Результати й наступний gate](PHASE_12_PROVIDER_DIAGNOSTICS.md#результат-погодженого-сеансу-03122026).
+
+### 04.12.2026 — профіль для інтерактивної перевірки власником
+
+Окремий `--interactive-profile` на Windows використовує явний seed,
+приватну БД, сім демонстраційних облікових записів трьох ролей, дві
+групи й локальну публікацію. Вибір Mock у цьому профілі дозволяє
+перевірити конструктори на синтетичних шаблонах. Вибір Groq/Gemini
+використовує збережений у GUI маршрут і Windows Credential Manager.
+Закриті журнали та лічильники діагностики лишаються окремо.
+Виправлено синтетичну ознаку явної перевірки з’єднання, повідомлення
+про помилки та спільний cooldown для GUI-перевірок і генерації.
+Офлайн-перевірка з заблокованою мережею охопила перемикання маршрутів,
+збереження вибору, відсутній ключ і обмеження частоти. Результати
+live-конструктора й фізичне приймання залишаються відкритими.
+
+### 04.12.2026 — CF-UI-001, профіль та індикатори конструкторів
+
+У кандидата d7481db індикатори Email і Web створювалися до входу
+адміністратора і зберігали початковий текст. Конструктори окремо вибирали
+шлюз на кожну генерацію. У перевіреній копії інтерактивної БД два листи
+й одна Web-сторінка. У записах листів відсутня інформація про провайдера.
+Збережений маршрут Groq не встановлює походження історичного листа.
+
+До змін створено DACL-захищену копію SQLite через online backup API
+під блокуванням профілю. Перевірено integrity_check, foreign_key_check
+та побайтову відповідність копій локальних файлів паролів і налаштувань.
+Активація Mock тепер явна. У старих файлах відсутній маршрут означає,
+що для генерації адміністратор має вибрати режим. Нові чернетки зберігають
+провайдера і доступну назву моделі з відповіді. Нативні тести Qt Windows
+перевірили запуск без аргументів, повторне відкриття, зміну ролей і
+Mock → Groq → Gemini → Mock через SDK з ізольованим HTTP-транспортом.
+Результат: 2 passed. Хмарних запитів не виконували.

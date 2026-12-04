@@ -12,7 +12,7 @@ from cyberforge.agents.web import WebScenarioAgentV2
 from cyberforge.application.email_materials import EmailMaterialService, MaterialState
 from cyberforge.domain.accounts import ApplicationError, Role
 from cyberforge.domain.scenarios import Scenario
-from cyberforge.llm.contracts import ErrorCategory, GenerationError, Provider
+from cyberforge.llm.contracts import GenerationError, MaterialGenerator, Provider
 from cyberforge.persistence.models import EmailMaterial, WebMaterial
 from cyberforge.web.contracts import (
     EmailBindingV2,
@@ -54,15 +54,15 @@ class WebMaterialService:
 
     @property
     def available(self) -> bool:
-        return self.demo or self.gateway.config.provider != Provider.MOCK
+        return self.demo or (not self.emails.demo and self.emails.available)
 
     @property
     def provider_label(self) -> str:
         if self.demo:
-            return "Офлайн-демо · синтетична композиція, без AI та мережі"
-        if not self.available:
-            return "Офлайн: AI не налаштовано. Демо: --web-demo."
-        return f"{self.gateway.config.provider.value} / {self.gateway.config.model}"
+            return "Офлайн-демо · MockLLMProvider / mock-v1 · без AI та мережі"
+        if self.emails.demo:
+            return "Генерацію сайту не налаштовано."
+        return self.emails.provider_label
 
     def _email(self, db, version, scenario):
         row = db.get(EmailMaterial, version.id)
@@ -219,16 +219,28 @@ class WebMaterialService:
                 preset=preset,
                 theme=theme,
             )
-            if self.demo:
+            gateway = None if self.demo else self.emails.generation_gateway(token)
+            if gateway is None or (
+                self.emails.interactive and gateway.config.provider == Provider.MOCK
+            ):
                 from cyberforge.application.web_demo import demo_gateway
 
                 gateway = demo_gateway(source)
-            else:
-                gateway = self.gateway
             result = WebScenarioAgentV2(gateway).run(source)
             if result.draft is None or result.status != "pending_review":
-                raise GenerationError(result.error or ErrorCategory.VALIDATION)
-            value = self._validated(result.draft, current, email, binding)
+                raise result.failure()
+            value = self._validated(
+                result.draft.model_copy(
+                    update={
+                        "generator": MaterialGenerator.from_response(
+                            result.telemetry[-1]
+                        )
+                    }
+                ),
+                current,
+                email,
+                binding,
+            )
         except (ValidationError, ValueError, TypeError):
             raise ApplicationError(
                 "Дані сайту або межі змін не пройшли перевірку. "

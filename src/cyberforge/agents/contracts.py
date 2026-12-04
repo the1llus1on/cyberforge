@@ -19,6 +19,7 @@ from cyberforge.llm.contracts import (
     EmailArtifactV1,
     ErrorCategory,
     GenerationError,
+    MaterialGenerator,
     ScenarioContextV1,
     WebArtifactV1,
 )
@@ -307,7 +308,7 @@ def source_provenance(
     )
 
 
-class EmailDraftV2(Contract):
+class EmailContentV2(Contract):
     schema_version: Literal["email-draft-v2"] = "email-draft-v2"
     artifact: EmailArtifactV1
     slots: EmailSlotsV1
@@ -354,6 +355,14 @@ class EmailDraftV2(Contract):
         ):
             raise ValueError("email_draft_consistency")
         return self
+
+
+class EmailDraftV2(EmailContentV2):
+    """Constructor envelope; generator identity is outside published content."""
+
+    generator: MaterialGenerator | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class WebDraftV2(Contract):

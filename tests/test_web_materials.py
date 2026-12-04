@@ -49,6 +49,32 @@ def persisted(env):
         return db.execute(text("SELECT * FROM web_materials")).all()
 
 
+@pytest.mark.parametrize("preset", ["auto", "login", "portal", "notice", "document"])
+def test_offline_composition_shows_scenario_topic(web_env, preset):
+    env = web_env
+    draft = env.web.generate(env.token, env.workspace, preset=preset)
+    assert draft.page.components[1].title == env.scenario.parameters.topic
+    assert draft.page.components[1].text == env.saved_email.draft.slots.main.body_text
+
+
+@pytest.mark.parametrize("scope", ["text", "component", "page"])
+def test_offline_refinement_preserves_web_content(web_env, scope):
+    env = web_env
+    draft = env.web.generate(env.token, env.workspace, preset="notice")
+    candidate = env.web.generate(
+        env.token,
+        env.workspace,
+        previous=draft,
+        refinement="Скороти текст",
+        refinement_scope=scope,
+        selected_component=draft.page.components[1].id
+        if scope == "component"
+        else None,
+        preset="notice",
+    )
+    assert candidate.page == draft.page
+
+
 def test_explicit_save_reopen_restart_and_inspected_payload(web_env):
     env = web_env
     draft = env.web.generate(env.token, env.workspace)

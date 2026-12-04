@@ -19,20 +19,10 @@ def demo_gateway(source: WebInputV2) -> LLMGateway:
     )
     if source.previous is None:
         components[0]["title"] = source.context.organization[:200]
-        for c in components:
-            if c["type"] == "hero":
-                c["title"] = source.parameters.topic[:200]
-                c["text"] = source.email.slots.main.body_text[:3000]
-    if source.refinement:
-        for c in components:
-            if "text" in c and (
-                source.refinement_scope != "component"
-                or c["id"] == source.selected_component
-            ):
-                c["text"] = (
-                    c["text"][:900] + "\nІнструкція офлайн-демо: " + source.refinement
-                )[:3000]
-                break
+        # Notice is the only preset whose main component is not a hero.
+        primary = next(c for c in components if c["type"] in {"hero", "notice"})
+        primary["title"] = source.parameters.topic[:200]
+        primary["text"] = source.email.slots.main.body_text[:3000]
     page = source.previous.page if source.previous else None
     payload = dict(
         schema_version="web-slots-v2",

@@ -78,3 +78,20 @@ def normalize_error(error: Exception) -> GenerationError:
     else:
         category = ErrorCategory.TRANSPORT
     return GenerationError(category, retry_after, provider_diagnostics(error, status))
+
+
+def generation_message(category: ErrorCategory) -> str:
+    return {
+        ErrorCategory.UNAVAILABLE: "Провайдер недоступний. Спробуйте пізніше.",
+        ErrorCategory.REQUEST: "Провайдер відхилив запит.",
+        ErrorCategory.VALIDATION: "Структурована відповідь не пройшла перевірку.",
+        ErrorCategory.SCHEMA: "Обрану схему відповіді не підтримано.",
+        ErrorCategory.TIMEOUT: "Час очікування генерації вичерпано. Спробуйте пізніше.",
+        ErrorCategory.SAFETY: "Генерацію відхилено перевіркою безпеки.",
+        ErrorCategory.BUDGET: "Локальний бюджет генерації вичерпано.",
+        ErrorCategory.RATE_LIMIT: "Ліміт провайдера вичерпано. Спробуйте пізніше.",
+        ErrorCategory.MISSING_CREDENTIALS: "Ключ обраного провайдера не налаштовано.",
+        ErrorCategory.AUTHORIZATION: (
+            "Провайдер відхилив доступ. Перевірте конфігурацію."
+        ),
+    }.get(category, "Не вдалося завершити запит. Попередній матеріал збережено.")
