@@ -133,7 +133,7 @@ class EmailMaterialService:
         except ApplicationError as error:
             return str(error)
         if self.demo or (self.interactive and route and route[0] == Provider.MOCK):
-            return "Офлайн-демо · MockLLMProvider / mock-v1 · без AI та мережі"
+            return "Mock / mock-v1 (офлайн)"
         if route is None or route[0] == Provider.MOCK:
             return "Генерацію не налаштовано. Активуйте провайдера."
         provider, model = route

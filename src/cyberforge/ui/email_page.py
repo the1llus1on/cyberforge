@@ -70,8 +70,8 @@ class EmailPage(QWidget):
         self.status = label(MaterialState.EMPTY)
         self.status.setStyleSheet("font-size: 12px;")
         status_row = QHBoxLayout()
-        status_row.addWidget(self.provider, 2)
-        status_row.addWidget(self.status, 1)
+        status_row.addWidget(self.provider, 1)
+        status_row.addWidget(self.status)
         layout.addLayout(status_row)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
@@ -99,7 +99,9 @@ class EmailPage(QWidget):
         self.refinement_label = label(
             "Уточнення викладача для перегенерації (до 2000 символів)"
         )
-        layout.addWidget(self.refinement_label)
+        refinement_row = QHBoxLayout()
+        refinement_row.addWidget(self.refinement_label, 1)
+        layout.addLayout(refinement_row)
         self.refinement_help = label(
             "Інструкція для наступної генерації, а не пряме редагування. "
             "Збережений лист зміниться лише після «Зберегти»."
@@ -137,7 +139,7 @@ class EmailPage(QWidget):
             "Лише текст: тема, відправник і всі фонові листи захищені. "
             "Суперечливу інструкцію обмежує цей вибір."
         )
-        status_row.addWidget(self.refinement_scope)
+        refinement_row.addWidget(self.refinement_scope)
         self.code_button = QPushButton("Переглянути код")
         self.code_button.clicked.connect(self.show_source)
         self.generate_button = QPushButton("Згенерувати")
@@ -186,7 +188,7 @@ class EmailPage(QWidget):
         text = f"Активний режим: {self.service.provider_label}"
         if self.draft:
             generator = self.draft.generator
-            text += "\nОстання генерація: " + (
+            text += " · Остання генерація: " + (
                 generator.label() if generator else "походження невідоме"
             )
         self.provider.setText(text)
