@@ -14,8 +14,16 @@ from cyberforge.llm.config import GatewayConfig, load_config
 from cyberforge.llm.contracts import GenerationParameters, Provider
 from cyberforge.llm.gateway import LLMGateway
 from cyberforge.llm.groq_provider import GroqProvider
-from cyberforge.web.contracts import EmailBindingV2, WebInputV2, email_digest
+from cyberforge.web.contracts import (
+    PRESETS,
+    THEMES,
+    EmailBindingV2,
+    WebInputV2,
+    email_digest,
+)
 from cyberforge.web.presets import preset_components, wire_component
+from cyberforge.web.renderer import render_page
+from tests.test_llm_groq import adapter, payload
 
 
 def source():
@@ -33,12 +41,71 @@ def source():
     )
 
 
+@pytest.mark.parametrize("preset", PRESETS)
+@pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.parametrize("instruction", [None, "Додайте програму вигаданого семінару."])
+def test_initial_web_compositions_and_themes(preset, theme, instruction):
+    original = source().model_copy(
+        update={"preset": preset, "theme": theme, "refinement": instruction}
+    )
+    # The mock chooses a compact informational page for automatic composition.
+    components = preset_components("notice" if preset == "auto" else preset)
+    if preset == "auto":
+        components = [components[0], components[1], components[-1]]
+    component_types = [component["type"] for component in components]
+
+    def respond(request):
+        body = json.loads(request.content)
+        task = json.loads(
+            body["messages"][0]["content"]
+            .split("BEGIN_UNTRUSTED_JSON\n")[1]
+            .split("\nEND_UNTRUSTED_JSON")[0]
+        )
+        assert task["operation"] == "initial" and task["previous"] is None
+        assert task["instructor_instruction"] == instruction and task["theme"] == theme
+        assert task["preset"] == preset
+        assert task.get("composition_hint") == (
+            None if preset == "auto" else component_types
+        )
+        return httpx.Response(
+            200,
+            json=payload(
+                json.dumps(
+                    dict(
+                        schema_version="web-slots-v3",
+                        context_token=task["context_token"],
+                        internal_resource_id=task["context"]["internal_resource_id"],
+                        tab_title="Вигаданий навчальний портал",
+                        display_url="https://portal.example/course",
+                        theme=theme,
+                        color_mode="light",
+                        layout="standard",
+                        components=components,
+                    )
+                )
+            ),
+        )
+
+    gateway = LLMGateway(
+        GatewayConfig(
+            provider=Provider.GROQ, model="openai/gpt-oss-120b", max_retries=0
+        ),
+        {Provider.GROQ: adapter(respond)},
+    )
+    result = WebScenarioAgentV2(gateway).run(original)
+    assert result.status == "pending_review"
+    assert result.draft.preset == preset and result.draft.page.theme == theme
+    assert result.draft.email_binding == original.email_binding
+    assert [c.type for c in result.draft.page.components] == component_types
+    assert "https://portal.example/course" not in render_page(result.draft.page).html
+
+
 @pytest.mark.parametrize(
     "web_limit,shared,expected",
     [(None, None, 4096), (None, 16000, 16000), (8192, 12000, 8192)],
 )
 @pytest.mark.parametrize("scope", ["text", "component", "page"])
-def test_groq_strict_generation_refinement_current_draft_and_tokens(
+def test_groq_json_object_generation_refinement_current_draft_and_tokens(
     web_limit, shared, expected, scope, caplog
 ):
     caplog.set_level("DEBUG")
@@ -58,13 +125,16 @@ def test_groq_strict_generation_refinement_current_draft_and_tokens(
             mode="json"
         )
         previous = task["previous"]
+        assert task["operation"] == ("refine" if previous else "initial")
         components = previous["components"] if previous else preset_components("auto")
         if previous:
+            assert task["refinement_scope"] == scope
+            assert task["instructor_instruction"] == "Скороти текст"
             assert components[1]["title"] == "Ручна правка"
             components[1]["text"] = "Уточнений текст"
             components[0]["title"] = "Стороння зміна"
         payload = dict(
-            schema_version="web-slots-v2",
+            schema_version="web-slots-v3",
             context_token=task["context_token"],
             internal_resource_id=task["context"]["internal_resource_id"],
             tab_title="Навчальний портал",
@@ -72,7 +142,7 @@ def test_groq_strict_generation_refinement_current_draft_and_tokens(
             theme="academic",
             color_mode="light",
             layout="standard",
-            components=[wire_component(c) for c in components],
+            components=components,
         )
         return httpx.Response(
             200,
@@ -144,7 +214,8 @@ def test_groq_strict_generation_refinement_current_draft_and_tokens(
         assert refined.draft.page.components[0] == working.page.components[0]
     assert len(bodies) == 2
     assert bodies[0]["response_format"] == bodies[1]["response_format"]
-    assert bodies[0]["response_format"]["json_schema"]["strict"]
+    assert bodies[0]["response_format"] == {"type": "json_object"}
+    assert all(b["temperature"] == 0.2 and "reasoning_effort" not in b for b in bodies)
     assert all(b["max_completion_tokens"] == expected for b in bodies)
     assert "synthetic-test-key" not in caplog.text
     assert "Ручна правка" not in caplog.text

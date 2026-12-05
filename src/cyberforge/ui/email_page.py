@@ -95,6 +95,9 @@ class EmailPage(QWidget):
         preview_row.addStretch(1)
         layout.addLayout(preview_row, 1)
         self.message = label("")
+        self.message.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         layout.addWidget(self.message)
         self.refinement_label = label(
             "Уточнення викладача для перегенерації (до 2000 символів)"
@@ -330,6 +333,7 @@ class EmailPage(QWidget):
                     refinement=refinement,
                     refinement_scope=scope,
                 ),
+                stage="email_refine" if previous else "email_initial",
             )
         )
 

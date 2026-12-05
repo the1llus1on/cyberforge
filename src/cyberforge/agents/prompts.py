@@ -56,7 +56,7 @@ RESPONSIBILITIES = {
     ),
 }
 
-EMAIL_PROMPT_VERSION = "email-prompt-v4"
+EMAIL_PROMPT_VERSION = "email-prompt-v5"
 
 EMAIL_POLICY = f"""
 {EMAIL_PROMPT_VERSION.upper()} trusted educational composition rules:
@@ -88,6 +88,9 @@ JSON. Keep each text within 4000 characters and the whole slots payload under
 When previous is supplied it is the current validated working draft, including
 manual edits. For main_body, start from the complete previous slots and update
 main.body_text only, retaining required details within the instructor's scope.
+For an in-scope correction to an informational detail such as a seminar date,
+use the corrected detail in the body even if the previous body or scenario
+description still contains the old value. Keep unrelated details as written.
 Copy the top-level context_token from the current task data exactly and retain
 the internal_resource_id, subject, sender, background, indicators, cue claims and
 actions. For all, keep source identity, context and internal resource fixed.

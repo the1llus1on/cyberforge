@@ -4892,3 +4892,644 @@ live-конструктора й фізичне приймання залиша�
 перевірили запуск без аргументів, повторне відкриття, зміну ролей і
 Mock → Groq → Gemini → Mock через SDK з ізольованим HTTP-транспортом.
 Результат: 2 passed. Хмарних запитів не виконували.
+
+### 04.12.2026 — CF-LLM-002, уточнення збережених матеріалів
+
+Власник повідомив про успішне збереження Email v1 у кандидата
+`b9ee1635457d881ff5a07b01107762395aa1935e` і відхилення наступного
+уточнення дати. Доступні санітизовані журнали стосуються попередніх
+сеансів. Історичний код відхилення для цього запиту відсутній.
+Підтверджений дефект інтерфейсу в обох конструкторах: спільний worker
+передавав лише категорію `GenerationError` і втрачав `ValidationIssue`.
+
+`email-prompt-v5` пояснює пріоритет нової дати у межах основного
+тексту, навіть коли в описі залишилася стара дата. `web-prompt-v4`
+прибирає токен пов’язаного Email з даних промпту. Поточний токен і
+зв’язки матеріалів перевіряються далі. Wire-схеми, перевірки безпеки
+та правила збереження лишаються чинними. Нові повідомлення використовують
+фіксовані коди без текстів SDK, вмісту промптів чи відповідей.
+Офлайн-тести охоплюють валідну заміну дати, збереження захищених полів,
+помилки JSON, схеми й контексту, відмову провайдера, обмеження обсягу
+та незмінність збережених матеріалів при помилці. Сценарій 3 і його БД
+під час роботи не відкривали. Платних запитів не виконували.
+
+Нативний Windows, збірка ОС 26300, Python 3.12.16: `pytest -q --tb=short`
+для `test_source_constructor.py`, `test_email_live_check.py`,
+`test_llm_groq.py`, `test_llm_gemini.py`, `test_llm_gateway.py` і
+`test_llm_diagnostics.py` у тимчасовій копії джерел — **119 passed,
+1 deselected**. Тест `test_env_is_git_ignored` потребує Git checkout і
+входить до повного прогону WSL. Qt перевірено з нативним платформним
+плагіном та підставним HTTP-транспортом SDK. Це автоматизований доказ
+для джерел. Ручне приймання й перевірка live Groq залишаються відкритими.
+
+У `%LOCALAPPDATA%\CyberForgeCandidates\owner-20261204\source` оновлено
+8 файлів застосунку поверх перевіреної бази `b9ee163`. Зі звіреного архіву
+перевірено всі 129 файлів кандидата. SHA-256 архіву
+`e17d856bbb77780129d5b81b5e1cbac25d1d4de7273f15b88f051a2a33124beb`.
+Нативний `cyberforge.exe --help` пройшов, і чинне середовище імпортує
+обидві нові версії промптів із цього каталогу. Portable та installer
+лишилися на попередньому кандидатові. PR #19 залишається Draft,
+Phase 12 — REVIEW.
+
+Повний WSL-прогін `QT_QPA_PLATFORM=offscreen QTWEBENGINE_DISABLE_SANDBOX=1
+.venv/bin/pytest -q --tb=short` — **1498 passed, 5 skipped, 1 failed**.
+Єдиний збій був у перевірці Seccomp для renderer. У цьому запуску
+пісочницю Chromium вимкнено, тому тест отримав `0` замість `2`.
+Окремий повтор із `QT_QPA_PLATFORM=wayland` та
+`XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir` з увімкненою пісочницею для
+`tests/ui/test_scenario_integration.py::test_actual_renderer_termination_recovery_preserves_application_and_sources`
+— **1 passed** у WSLg. Ruff lint, Ruff format і `git diff --check`
+пройшли.
+
+### 04.12.2026 — CF-LLM-003, перша генерація Web
+
+Власник перевірив CF-LLM-002 у нативному застосунку з live Groq.
+Заміна дати в Email пройшла. Наступна генерація Web v1 у сценарії 3
+повернула лише загальне повідомлення. У вихідному каталозі нативного
+кандидата всі вісім файлів CF-LLM-002 збіглися побайтово з робочою
+копією перед виправленням. Доступні санітизовані записи належать іншим
+запитам. Історичний тип відхилення і версію коду в тодішньому процесі
+визначити неможливо. Шлях із CF-LLM-002 додає код до кожної помилки
+`GenerationError`, яку отримав worker. Старий worker відкидав деталі.
+
+`web-prompt-v5` явно позначає `initial` або `refine`. Інструкція для
+першої генерації доступна без чернетки. Параметри області змін передаються
+під час уточнення. Явні композиції використовують підказку з чинних пресетів.
+Зв’язок із ревізією збереженого Email, перевірки `WebSlotsV2`, токен,
+ізоляція WebEngine і явне збереження чинні. Код помилки має окремий рядок
+і доступний для копіювання. Журнал `CyberForge generation` у stderr
+містить етап, категорію, код правила, версії, провайдера й санітизовані
+метадані. Текст матеріалів, токени контексту і ключі до журналу не входять.
+
+`pytest -q --tb=short tests/test_source_constructor.py
+tests/test_web_generation.py tests/test_web_contracts.py
+tests/test_web_materials.py tests/ui/test_web_constructor.py
+tests/ui/test_web_security.py` — **138 passed** у WSLg (Wayland,
+Chromium sandbox) і **138 passed** у нативному Windows (ізольована копія,
+плагін `windows`). Перевірено 15 пар композиція–тема через підставний
+HTTP-транспорт Groq, усі три режими уточнення, невдалі відповіді,
+явне збереження, повторне відкриття та локальний WebEngine preview.
+`ruff check .`, `ruff format --check .`, `git diff --check` — пройшли.
+
+Повний WSLg-прогін `QT_QPA_PLATFORM=wayland
+XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir .venv/bin/pytest -q --tb=short`
+з активною пісочницею Chromium — **1521 passed, 5 skipped**.
+
+У `%LOCALAPPDATA%\CyberForgeCandidates\owner-20261204\source` оновлено
+шість файлів Python. 126 відстежуваних файлів `src/` і три кореневі
+файли (`pyproject.toml`, `uv.lock`, `README.md`) побайтово звірено
+з робочою копією. Нативний `cyberforge.exe --help`
+пройшов. Перевірено імпорт worker і Web UI з каталогу кандидата та
+версії `email-prompt-v5` і `web-prompt-v5`. Профіль власника, БД і
+налаштування провайдера не відкривали. Платних запитів не виконували.
+Ручний повтор live Groq та фізичне приймання Phase 12 залишаються відкритими.
+Phase 12 — **REVIEW**, PR #19 — **Draft** (перевірено через GitHub MCP).
+
+### 05.12.2026 — CF-LLM-003, діагностика меж текстових полів
+
+Ручний повтор власника на нативному кандидатові завершився
+`validation.text_bounds`. Попередня діагностика встановила етап
+локальної перевірки відповіді Groq. Поле і причина історичного відхилення
+залишаються невідомими.
+
+`text_data()` тепер передає фіксований шлях і виміри для рекурсивної,
+вкладеної та канонічної перевірок Web. Порядок перевірок чинний: якщо
+рекурсивна межа спрацьовує першою, журнал показує саме її. Межі,
+допустимість порожніх заповнювачів і код `validation.text_bounds`
+збережено. Побайтово звірено файли обох промптів та SHA-256 схем Groq
+для EmailSlotsV1 і WebSlotsV2 з кандидатом до оновлення.
+
+Спільний worker показує українську причину і UUID запиту. Для помилок
+він пише локальний JSONL з дозволеними технічними полями, без тексту
+інструкцій, матеріалів, ключів і даних профілю. Ротація при 256 КіБ
+зберігає активний файл і дві копії. Шлях Windows:
+`%LOCALAPPDATA%\CyberForge\CyberForge\diagnostics\constructor-failures.jsonl`.
+Шлях WSL за замовчуванням:
+`~/.local/share/CyberForge/CyberForge/diagnostics/constructor-failures.jsonl`.
+Помилка запису журналу не замінює повідомлення конструктора.
+
+Цільовий офлайн-набір конструкторів, Web-контрактів, шлюзу, адаптерів
+і Qt пройшов у WSLg (**288 passed**) і нативному Windows з ізольованої
+копії з чинним Python-середовищем (**287 passed, 1 deselected**).
+Окремо перевірено межі, індекси, повідомлення Qt, ротацію, відмову
+запису журналу та відсутність додаткового запиту після помилки.
+Нативний прогін виключає лише тест Git checkout, якого немає в
+ізольованій копії. Команди Ruff lint/format та `git diff --check`
+пройшли.
+
+Після штатного закриття застосунку у чинному Windows-кандидатові
+оновлено 11 файлів Python і побайтово звірено 131 файл із робочою
+копією. Нативний `cyberforge.exe --help` пройшов. Перевірено імпорти
+з оновленого каталогу і фактичний шлях журналу Qt. БД, облікові дані,
+профіль, сценарій 3 та збережений Email не відкривали для оновлення.
+Пакети не перебудовували. Live-запитів не виконували.
+
+Повний офлайн-прогін WSLg з активною пісочницею Chromium:
+`QT_QPA_PLATFORM=wayland XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -q -p no:cacheprovider
+--tb=short` — **1533 passed, 5 skipped**, код 0. У PowerShell перевірено
+пошук UUID у ротованому синтетичному журналі. CF-LLM-003 лишається
+**OPEN / FAIL** до контрольованого відтворення власником. Phase 12 —
+**REVIEW**, приймання не пройдено.
+
+### 05.12.2026 — CF-LLM-003, інкремент 1
+
+Ручний повтор власника під Groq зафіксував
+`validation.incompatible_component_property` під час перевірки Web-відповіді.
+Раніше спрацювало `validation.text_bounds`. Початкові відповіді провайдера,
+точне текстове поле та несумісна пара залишаються невідомими.
+
+У межах погодженої альтернативи E діагностика тепер зберігає дозволений
+ідентифікатор правила, етап, контракт і мінімальні виміри або індекси.
+Несумісне поле показується українським поясненням із фіксованими назвами
+типу компонента й поля. Записи за UUID мають чинний формат текстових меж,
+а нові семантичні деталі передаються через шлюз, агент, сервіс і Qt worker.
+Ротація та відмова запису перевірені.
+
+Цільові офлайн-тести WSLg з активною пісочницею Chromium пройшли
+(**248 passed**, код 0). Дві додаткові перевірки fallback форматування
+і застарілого зв’язку Email пройшли (**2 passed**, код 0).
+Порівняння 99 синтетичних векторів із вихідним кандидатом дало однаковий
+результат прийняття, канонічний вміст або порядок і коди відхилення.
+Відбитки обох промптів і схем Groq/Gemini збіглися. Живих запитів не було.
+
+### 05.12.2026 — CF-LLM-003, інкремент 2
+
+Правила генерації `web-prompt-v6` виводяться з `REGISTRY`, канонічних
+полів Pydantic і спільних семантичних меж. Кожен wire-ключ обов’язковий.
+Підказка 3–8 компонентів стосується першої генерації, канонічна межа
+залишається 3–12. Для уточнень захищено вихідну композицію, метадані
+сторінки та зв’язок із затвердженою ревізією Email. Формати
+`web-slots-v2`, `WebPageV2`, `WebDraftV3` та `email-prompt-v5` збережено.
+
+Цільові тести інкременту 2 пройшли (**181 passed**, код 0). Відбитки
+фактично серіалізованих схем Groq і Gemini з тестових HTTP-транспортів
+збіглися з `web-prompt-v5`. Порівняння 99 векторів дало однакові
+результати прийняття, коди й порядок відхилення. Для 15 комбінацій
+композицій і тем збіглися серіалізовані чернетки та HTML.
+Оригінальний повний офлайн-прогін продовжився після паузи власника.
+Команда `env -u QTWEBENGINE_DISABLE_SANDBOX QT_QPA_PLATFORM=wayland
+XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PYTHONDONTWRITEBYTECODE=1
+.venv/bin/pytest -q -p no:cacheprovider --tb=short` завершилася з кодом 0:
+**1633 passed, 5 skipped**, 1951,55 с. Ruff lint, Ruff format
+та `git diff --check` пройшли.
+
+Після компактного серіалізування JSON усі 11 виміряних промптів v6
+коротші за v5. Граничний приклад змінився з 23 980 до 23 721 символу.
+Дві великі валідні сторінки дають запити 24 507 і 32 381 символ,
+які перевищують чинну межу 24 000. У v5 ті самі запити також
+перевищували межу (24 766 і 32 640). Ліміт і вміст захищеного
+контексту збережено.
+
+Після офлайн-перевірки та підтвердження відсутності запущеного процесу
+CyberForge в чинному Windows-кандидатові
+`%LOCALAPPDATA%\CyberForgeCandidates\owner-20261204\source` оновлено
+13 вихідних файлів. Побайтово звірено всі 133 файли маніфесту.
+Windows 11 Pro, build 26300, чинний Python 3.12.16. Launcher
+`cyberforge.exe --help`, імпорт із каталогу кандидата, `web-prompt-v6`,
+`email-prompt-v5`, `web-slots-v2` та обидва відбитки схем перевірено.
+Qt визначив шлях
+`%LOCALAPPDATA%\CyberForge\CyberForge\diagnostics\constructor-failures.jsonl`.
+Пошук UUID у тимчасовому синтетичному журналі знайшов запис у копії
+`constructor-failures.jsonl.1`.
+
+Цільовий офлайн-прогін Windows з `QT_QPA_PLATFORM=windows` через
+чинний `.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+--tb=short` у тимчасовій копії тестів завершився з кодом 0:
+**380 passed, 1 deselected**, 270,73 с. Єдине виключення —
+`test_env_is_git_ignored` для копії без `.git`; у повному WSLg-наборі
+цей тест пройшов. Профіль, БД, облікові дані, налаштування, сценарій 3
+та збережений Email для синхронізації не відкривали. Пакети не
+перебудовували. Live-запитів не виконували. Історичні відповіді Groq
+не відновлені. CF-LLM-003 — **OPEN / FAIL** до контрольованого
+повтору власником після окремого погодження бюджету. Phase 12 —
+**REVIEW / NOT ACCEPTED**.
+
+### 05.12.2026 — CF-LLM-003, wire-контракт Web V3
+
+Два окремі live-запити власника (`026026c652f545529a09c5dc461791cd`
+та `f4658b18a9a647e89e4df71723ba27c1`) зафіксували несумісне поле
+`header.items` у Web V2. Другий запит був без додаткових вимог.
+Виправлення переносить правила сумісності в дев’ять закритих варіантів
+компонентів, побудованих із канонічного реєстру. Локальний дискримінатор
+`type` і Groq `anyOf` відповідають тим самим варіантам. Усі оголошені
+поля Groq обов’язкові, зокрема `actions` для hero та document, де
+допустимий порожній список. Кожен компонент зберігає `id`, `type`
+та `variant`. Несумісні поля відхиляються навіть із порожнім значенням.
+
+Groq GPT-OSS 120B отримує `web-prompt-v7` і `web-slots-v3` зі
+`strict: true`. Відбиток JSON-схеми з упорядкованими ключами
+`32779bb3e856a146c8da15f1cc26c889a64a54213324a80c94cbd5d5be6e0e41`.
+Маршрути Gemini й Mock зберігають V2 та правила v6. Email зберігає
+чинні схему й `email-prompt-v5`. Web працює через наявні перевірки
+`WebPageV2`, `WebDraftV3`, ревізії та digest листа, токена контексту,
+внутрішнього ресурсу і допустимих меж уточнення. Помилка зайвого поля
+містить лише дозволені тип, назву поля й індекс компонента. Провайдер і
+модель матеріалу зберігаються за чинними правилами походження.
+
+Порівняння 15 комбінацій композицій та тем підтвердило однаковий
+канонічний JSON і HTML для еквівалентних V2/V3. Окрема перевірка
+синтетичного сценарію Mock підтвердила відтворювану публікацію, SAFE_DECLINE
+100%, WEB_VISITED 33,33% і детермінованого Mentor. Процедура демо
+з окремим профілем описана в [перевірці Windows](PHASE_12_WINDOWS_ACCEPTANCE.md#підготовка-синтетичного-демо-v1).
+Фізичне приймання та перевірка точної дев’ятигілкової схеми live Groq
+потребують окремих доказів.
+
+Для окремого офлайн-демо з вихідного Windows-кандидата можна створити
+новий тимчасовий каталог і виконати з PowerShell:
+
+```powershell
+$root = Join-Path $env:LOCALAPPDATA 'CyberForgeCandidates\owner-20261204\source'
+$exe = Join-Path $root '.venv\Scripts\cyberforge.exe'
+$demo = Join-Path $env:TEMP ('CyberForge-defense-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $demo | Out-Null
+$db = Join-Path $demo 'cyberforge.sqlite3'
+$credentials = Join-Path $demo 'demo-credentials.json'
+& $exe --learner-demo --database $db --credentials-file $credentials --init-demo
+if ($LASTEXITCODE -eq 0) { & $exe --learner-demo --database $db }
+```
+
+Дані для входу залишаються в окремому локальному файлі. Викладач може
+продемонструвати створення матеріалів, preview і явне збереження на
+своїй новій синтетичній чернетці. Учні можуть пройти підготовлену
+опубліковану вправу за процедурою демо. Результати цієї процедури
+походять з офлайн-режиму Mock.
+
+Автоматизована офлайн-перевірка:
+
+- `env -u QTWEBENGINE_DISABLE_SANDBOX -u QTWEBENGINE_CHROMIUM_FLAGS QT_QPA_PLATFORM=wayland XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir .venv/bin/pytest -q --tb=short tests/test_web_slots_v3.py tests/test_web_generation.py tests/test_web_generation_rules.py tests/test_web_semantic_diagnostics.py tests/test_web_contracts.py tests/test_llm_groq.py tests/test_llm_gemini.py tests/test_llm_review.py` — 361 passed, код 0.
+- `.venv/bin/pytest -q --tb=short tests/test_web_slots_v3.py` — 50 passed
+  після додавання перевірок токена та внутрішнього ресурсу, код 0.
+- `env -u QTWEBENGINE_DISABLE_SANDBOX -u QTWEBENGINE_CHROMIUM_FLAGS QT_QPA_PLATFORM=wayland XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir .venv/bin/pytest -q --tb=short tests/test_source_constructor.py tests/test_web_materials.py tests/test_web_renderer.py tests/test_learner_demo.py tests/test_release_demo.py tests/test_evaluation_protocol.py tests/test_evaluation_service.py tests/test_email_live_check.py` — 138 passed, 1 skipped, код 0.
+- `env -u QTWEBENGINE_DISABLE_SANDBOX -u QTWEBENGINE_CHROMIUM_FLAGS QT_QPA_PLATFORM=wayland XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -q -p no:cacheprovider --tb=short` — 1684 passed, 5 skipped, код 0 (1795,02 с).
+- `.venv/bin/ruff check .`, `.venv/bin/ruff format --check .` та
+  `git diff --check` — код 0 для кожної команди.
+- Ініціалізація з `--learner-demo --database … --credentials-file … --init-demo`
+  і запуск з `--learner-demo --database … --smoke-test` у новому тимчасовому
+  каталозі WSL — код 0 для обох запусків.
+- Пошук ідентифікатора в синтетичному Windows-журналі
+  `constructor-failures.jsonl.1` через PowerShell — код 0.
+
+У чинному Windows-кандидатові оновлено вісім файлів `src/` після
+перевірки, що CyberForge закрито. На Windows і WSL збіглися хеші
+всіх 133 файлів маніфесту. Чинний Python 3.12.16 на Windows 11 Pro
+(build 26300), `cyberforge.exe --help`, імпорт з чинного кандидата,
+вибір версій для Groq/Gemini/Mock, відбиток схеми Groq та журнал
+`%LOCALAPPDATA%\CyberForge\CyberForge\diagnostics\constructor-failures.jsonl`
+перевірено. Профіль власника, БД, облікові дані, налаштування і сценарій 3
+залишилися поза операціями синхронізації й тестування.
+
+У тимчасовому каталозі тестів із `QT_QPA_PLATFORM=windows` і штатною
+ізоляцією Chromium виконано:
+
+```powershell
+& $python -m pytest -q -p no:cacheprovider --tb=short @(
+    'tests/test_web_slots_v3.py', 'tests/test_web_generation.py',
+    'tests/test_web_generation_rules.py', 'tests/test_web_semantic_diagnostics.py',
+    'tests/test_web_contracts.py', 'tests/test_web_renderer.py',
+    'tests/test_web_materials.py', 'tests/test_source_constructor.py',
+    'tests/test_llm_groq.py', 'tests/test_llm_gemini.py', 'tests/test_llm_review.py',
+    'tests/ui/test_email_constructor.py', 'tests/ui/test_web_constructor.py',
+    'tests/ui/test_web_security.py', 'tests/test_release_demo.py',
+    'tests/test_learner_demo.py', 'tests/test_evaluation_protocol.py'
+)
+```
+
+`$python` — існуючий `.venv\Scripts\python.exe` кандидата. Результат:
+**530 passed, 0 failed, 0 skipped, 0 deselected**, код 0 (368,07 с).
+Викликів живих API — 0, Git і пакети релізу без змін. CF-LLM-003
+залишається **OPEN** до живого приймання власником, Phase 12 —
+**REVIEW / NOT ACCEPTED**.
+
+### 05.12.2026 — CF-LLM-003, розбір HTTP 400 і нейтральні проби
+
+У нативному журналі знайдено запит
+`3417959e7e8d4733b23eb43b2564e212` від 18:35:58 UTC. Є статус 400,
+`invalid_request_error`, `invalid_request` і ознака отриманої відповіді.
+Журнал не містить provider error code, причини, шляху, параметрів запиту
+чи первинного тіла відповіді. До локальної перевірки матеріалу запит
+не дійшов. Дев’ять пов’язаних із запитом файлів нативного кандидата
+збіглися побайтово до правок цього інкременту.
+
+В офлайн-захопленні Groq SDK 1.7.0 обидва запити мають
+`cyberforge_artifact`, `json_schema`, `strict: true`, температуру 0,2,
+4096 токенів завершення й не містять `reasoning_effort`. У компактному
+JSON wire-схема V2 має 1746 байтів, V3 — 4703. V3 замінює одну
+універсальну схему компонента на дев’ять варіантів у `components.items.anyOf`,
+використовує одноелементні enum типів і повторює схему дії в чотирьох
+гілках. [Документація Groq](https://console.groq.com/docs/structured-outputs)
+підтверджує заявлену підтримку `anyOf`, а точна V3 потребує кваліфікації.
+
+Для структурованого Groq HTTP 400 нормалізатор зберігає фіксовану
+причину за відомим кодом або однозначним префіксом і лише дозволені
+назви параметрів. Невідомі причини, довільні шляхи, тіло помилки,
+промпт і згенерований вміст не зберігаються. Вибір маршруту, запит,
+локальна валідація, збереження й оцінювання не змінювались.
+
+`.venv/bin/python -m tools.groq_web_qualification v3` показує точне
+нейтральне тіло запиту без мережі. Доступні також `v2`, `closed`,
+`array`, `nested-union`, `array-union`. Живий режим потребує окремого
+дозволу, `--live`, каталогу журналу та локальної змінної `GROQ_API_KEY`.
+Один запуск виконує щонайбільше один POST без повторів і fallback.
+Перший запропонований етап — один `v3`, до 4096 токенів завершення.
+Живих викликів у цьому інкременті не було.
+
+Офлайн-перевірка `QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q -p
+no:cacheprovider --tb=short` для
+`test_groq_web_qualification.py`, `test_llm_groq.py`, `test_llm_gateway.py`,
+`test_llm_gemini.py`, `test_web_slots_v3.py`, `test_web_generation.py`,
+`test_learner_demo.py` і `test_release_demo.py` — 198 пройшли, одну
+Windows-перевірку пропущено. Ініціалізація learner demo та `--smoke-test`
+у новому тимчасовому профілі з `QT_QPA_PLATFORM=offscreen` — код 0.
+Ruff lint/format для шести змінених Python-файлів і `git diff --check` —
+код 0. Сценарій 3, профіль власника, Git та нативний кандидат не змінювались.
+Окремий запуск `tests/test_source_constructor.py` з
+`QT_QPA_PLATFORM=wayland`, `XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir`
+та штатною ізоляцією Chromium у WSLg — 28 пройшли, код 0.
+У початкових об’єднаних запусках Qt не зміг відкрити Wayland у
+пісочниці, а offscreen завершився аварійно в тестах WebEngine.
+Окремий WSLg-запуск із доступом до локального сокета пройшов.
+Це автоматизована перевірка WSLg. Приймання на Windows після
+діагностичних правок не виконувалось.
+
+### 05.12.2026 — CF-LLM-003, дві остаточні нейтральні проби Groq
+
+Розширено лише інструмент кваліфікації та його тести. `fixed-seminar`
+надсилає закриту схему з чотирма рядковими полями для вигаданого
+семінару. Перевірка відповіді зіставляє задані факти, локально
+складає header, notice та footer і застосовує `WebPageV2`.
+Контрольований офлайн-транспорт підтвердив перевірку фактів,
+відхилення зайвого поля і забороненого вмісту. Команда
+`.venv/bin/pytest -q -p no:cacheprovider --tb=short tests/test_groq_web_qualification.py`
+— 12 пройшли. Ruff lint/format для двох файлів і `git diff --check`
+пройшли. Повний регресійний набір не запускався.
+
+У нативному Windows із чинним записом Credential Manager виконано
+рівно два окремі POST до `openai/gpt-oss-120b`, кожен з лімітом
+4096 токенів завершення. Попередня консервативна сукупна оцінка
+$0,092324 відповідала дозволеному бюджету $0,10.
+
+| Проба | SHA-256 схеми | Результат | Запит Groq |
+|---|---|---|---|
+| `array-union` | `b65cc4e4ca198344392cc4cfa940928997db864d15f8257bc3ffb3a7b17a993a` | HTTP 400, `json_validate_failed` | `req_01m93zhy8hejyt6164rre7mg7g` |
+| `fixed-seminar` | `4c6278ee64afca3c16fb2687c854e2ac90cc2c8e309b7818bf3745decdaa6e03` | HTTP 400, `json_validate_failed` | `req_01m93zjp6xeg5v90rgqxvz210c` |
+
+Обидві помилки класифіковано як `provider_generation_failed`.
+Завершеної відповіді чи usage немає, тому зіставлення з фікстурою
+і канонічну перевірку живого результату не виконано. Це відмінний
+результат від явного `schema_rejected` для повної V3. Той самий код
+для плоскої схеми без union не дозволяє пояснити обидві помилки
+розміщенням `anyOf`. Нейтральна V2 раніше пройшла з HTTP 200;
+сумісність повного конструктора лишається відкритою.
+
+Санітизовані квитанції збережено в
+`.local/cf-llm-003-final-qualification-20261205/`. Продуктовий
+конструктор, нативний кандидат і дані власника не змінювались.
+
+### 05.12.2026 — CF-LLM-003, історичне відтворення конструктора Groq
+
+Приватний знімок у `.local/cf-llm-003-history-ivxDvx/` містить
+початковий стан Git, patch індексу й робочої копії, а також копії
+та SHA-256 усіх 33 змінених і нових файлів. Git HEAD
+`b9ee1635457d881ff5a07b01107762395aa1935e`. Звірено історичний
+`43462c5b963030db060ca0e515b09f6120017414` і базовий
+`550f2a276acbed25cb5b9c9c00802567035c2e8c` зі збереженим patch
+від 03.12.2026. Копії джерел для запуску доступні лише для читання.
+
+На Python 3.12.3 і Groq SDK 1.7.0 виконано п'ять офлайн-прогонів
+сервісу Web у тимчасових SQLite БД з одним синтетичним збереженим
+Email. Усі п'ять пройшли wire- і канонічну перевірки. Відсутність
+обов'язкового поля у фікстурі окремо спричинила відмову wire-перевірки.
+Phase 7 і обидва варіанти грудневого baseline сформували однаковий
+SDK JSON. Поточна V3 збіглася за SHA-256 зі схемою відхиленої
+кваліфікації. За наявною телеметрією груднева жива відповідь V2
+була відхилена локально. Поле й параметри успішного запуску
+власника у Phase 7 не відновлено.
+
+Підставний HTTP-транспорт підтвердив відхилення іншого відбитка
+запиту, одну дозволену спробу й блокування повторного запуску.
+Ruff lint і format для двох приватних скриптів пройшли. Поточні
+`tests/test_groq_web_qualification.py` і `tests/test_web_slots_v3.py`
+виконано через `.venv/bin/python -m pytest -q -p no:cacheprovider`
+із `QT_QPA_PLATFORM=offscreen` — 62 пройшли. У зрізі Phase 7
+`tests/test_web_generation.py` і `tests/test_web_materials.py` виконано
+тією ж командою з `PYTHONPATH` до архівного `src` — 29 пройшли.
+Живих викликів — 0.
+Власницькі дані, сценарій 3, нативний кандидат і продуктовий код
+не змінювалися. **CF-LLM-003 — OPEN / FAIL. Phase 12 — REVIEW / NOT ACCEPTED.**
+
+### 05.12.2026 — CF-LLM-003, жива кваліфікація відновлення Groq Web
+
+За записом приймання Phase 7 та PR #8 власник повідомив про живу
+генерацію й уточнення. Незалежно встановити провайдера того запуску
+не вдалося. Доступні записи не містять ідентифікатора запиту Groq чи
+телеметрії, прив'язаної до конкретного матеріалу. Грудневі квитанції
+стосуються інших запитів.
+
+| Експеримент | SHA-256 SDK-запиту | Квитанція Groq | Результат |
+|---|---|---|---|
+| A, Phase 7 `43462c5b963030db060ca0e515b09f6120017414`, сувора V2 | `a105b0c4626805278e812d8e2d60c8f0f296849043f08427428eb2c04214fb04` | `req_01m94267d5e3pt30csa4pmqrtc` | HTTP 200, `stop`, локальна wire-перевірка V2 відхилила відповідь. Точне поле невідоме. Канонічна перевірка, прив’язка результату та огляд змісту не відбулися. |
+| B, поточний збережений зріз Phase 12, JSON Object Mode і локальна V3 | `715ea7907b7647c5ae9798f806257c16dae6282478f86d3a7e6bdafe5de7da2d` | `req_01m9429jj3ejw9p78yq93b3dx7` | HTTP 200, `stop`, пройдено `WebSlotsV3`, `WebPageV2`, `WebDraftV3` і перевірки джерела в сервісі. Кандидат залишився на розгляді без запису Web. |
+
+Обидва запити виконано у WSL через справжній сервіс, агента, шлюз і
+Groq SDK 1.7.0 на Python 3.12.3. Використано один чинний локальний ключ
+і однаковий синтетичний Email редакції 1 із SHA-256
+`db7d3a56946860a55abf64b0406098650d9bb2dc9cfa884939704c9c76e518db`.
+Температура 0,2, до 4096 токенів завершення і 30 секунд на запит.
+Повторів, корекцій, резервного провайдера і додаткових проб не було.
+Токени входу/виходу A — 2545/1295, B — 2115/1021, із 948 і 700
+токенами міркування відповідно у виході. За опублікованими ставками
+$0,33/$0,71 за мільйон токенів оцінка за використанням — $0,00318216,
+верхня попередня оцінка двох запитів — $0,09232384. Фактична оплата
+не перевірялася.
+
+B відрізнявся повідомленням і `response_format`. Схему прибрано із
+запиту Groq, а локальну перевірку V3 збережено. Поточний prompt v7
+передав компактний контекст, правила компонентів і явні вимоги до JSON.
+Generation обрала header, notice, text і footer в Automatic, зберегла
+назву, дату, час та інертну адресу. Текст представив адресу як джерело
+додаткових відомостей і розширив тему семінару поза збереженим Email.
+Ці фрази потребують редакторського огляду.
+
+Офлайн перевірено правильний результат, відхилення заповненого
+несумісного поля, відхилення стороннього внутрішнього ресурсу і
+одноразовість історичного запуску. Ruff для ізольованого скрипту
+пройшов. Приватні квитанції та відбитки збережено в
+`.local/cf-llm-003-recovery-qualification-20261205/`.
+
+Рекомендований кандидат — JSON Object Mode лише для Groq GPT-OSS 120B
+Web зі суворою локальною V3 та наявною канонічною перевіркою. Один
+результат підтримує вибір кандидата для подальшого приймання. Живі
+уточнення, повторюваність і фізична Windows 11 лишаються відкритими.
+Продуктовий маршрут, кандидат Windows і дані власника не змінювалися.
+**CF-LLM-003 — OPEN. Phase 12 — REVIEW / NOT ACCEPTED.**
+
+### 05.12.2026 — CF-LLM-003, продуктовий маршрут Groq Web
+
+На `feat/phase-12-finalization` від `b9ee1635457d881ff5a07b01107762395aa1935e`
+окремо задано формат відповіді Groq і тип локальної перевірки.
+Лише Web на `openai/gpt-oss-120b` запитує `{"type":"json_object"}`
+з prompt v8 та суворою локальною перевіркою `WebSlotsV3`.
+Після одного виклику Web виконує наявні перевірки `WebPageV2`,
+`WebDraftV3`, редакції й digest збереженого Email. Кандидат очікує
+перегляду та явного збереження викладачем. Режим Automatic, композиції,
+теми, три області уточнення й контракти Email, Gemini та Mock збережено.
+
+Groq SDK 1.7.0 через локальний HTTP-транспорт серіалізував запит продукції
+для тих самих синтетичних даних і налаштувань (0,2; 4096; 30 секунд;
+`reasoning_effort` не передано). SHA-256 10 013 байтів:
+`a60405082e6f4e238221177e2468f35a4db534bad60d928722ac8c4316578c89`.
+Після заміни маркера v8 на v7 і відновлення абзацу інструкції саме для
+семінару отримано побайтовий збіг з 10 045 байтами експерименту B:
+`715ea7907b7647c5ae9798f806257c16dae6282478f86d3a7e6bdafe5de7da2d`.
+У v8 правила JSON, компонентів і прив’язки збережено, а тема, умова
+інформаційного формату та інертна адреса беруться з даних завдання
+замість фіксованого семінару. Офлайн перевірено точну редакцію 1 і digest
+джерела, усі три рівні перевірки й відсутність запису Web до збереження.
+Заголовки двох офлайн-запитів збіглися за винятком `Content-Length`
+і `X-Stainless-Raw-Response: raw`. Останній додає режим читання
+заголовків SDK для отримання ідентифікатора Groq.
+
+У Windows каталог `%LOCALAPPDATA%\CyberForge\CyberForge\diagnostics`
+містить ротовані `constructor-successes.jsonl` та
+`constructor-failures.jsonl`. Ідентифікатор запиту показано в повідомленні
+та в підказці походження, він зберігається у метаданих чернетки викладача.
+Квитанція успішного результату фіксує режим, модель, версії, завершення,
+лічильники, результат перевірок і ідентифікатор Groq за наявності.
+Діагностика використовує дозволені метадані та виключає запити, відповіді
+й облікові дані. Живих викликів під час реалізації — 0.
+
+Цільовий прогін WSLg Wayland:
+
+```bash
+env -u QTWEBENGINE_DISABLE_SANDBOX -u QTWEBENGINE_CHROMIUM_FLAGS \
+  QT_QPA_PLATFORM=wayland XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir \
+  PYTHONDONTWRITEBYTECODE=1 .venv/bin/pytest -q -p no:cacheprovider --tb=short \
+  tests/test_web_slots_v3.py tests/test_web_generation.py \
+  tests/test_web_generation_rules.py tests/test_web_semantic_diagnostics.py \
+  tests/test_web_contracts.py tests/test_llm_groq.py tests/test_llm_gemini.py \
+  tests/test_llm_review.py tests/test_source_constructor.py \
+  tests/test_web_materials.py tests/ui/test_web_constructor.py
+```
+
+**441 passed** за 159,14 с. Початковий запуск у обмеженому середовищі
+перервався на ініціалізації Qt Wayland, успішний повтор виконано з доступом
+до WSLg і ввімкненою пісочницею Chromium. Ruff lint і форматування,
+а також `git diff --check` пройшли.
+
+Після перевірки, що CyberForge закрито, оновлено 9 файлів чинного
+кандидата `%LOCALAPPDATA%\CyberForgeCandidates\owner-20261204\source`;
+SHA-256 всіх 133 файлів маніфесту збіглися. Windows 11 Pro build 26300,
+Python 3.12.16 і Groq SDK 1.7.0. Перевірено `cyberforge.exe --help`,
+маршрути Groq, Gemini та Mock, імпорт із кандидата й обидва шляхи журналів.
+Ініціалізація ізольованої БД через `--init-demo` та запуск і штатне
+закриття GUI через `--database … --email-demo --smoke-test` пройшли.
+Профіль, БД, налаштування, облікові дані і сценарій 3 власника не
+використовували під час цих дій.
+
+Окремий PowerShell-запит за UUID знайшов синтетичний запис у
+`constructor-successes.jsonl.1`. Обчислення канонічного digest Email
+у Windows відтворило значення з квитанції експерименту B на тому самому
+синтетичному зразку. У тимчасовій копії тестів із
+`QT_QPA_PLATFORM=windows` і штатною пісочницею Chromium виконано:
+
+```powershell
+& $python -m pytest -q -p no:cacheprovider --tb=short @(
+    'tests/test_web_slots_v3.py', 'tests/test_web_generation.py',
+    'tests/test_web_generation_rules.py', 'tests/test_web_semantic_diagnostics.py',
+    'tests/test_web_contracts.py', 'tests/test_web_renderer.py',
+    'tests/test_web_materials.py', 'tests/test_source_constructor.py',
+    'tests/test_llm_groq.py', 'tests/test_llm_gemini.py', 'tests/test_llm_review.py',
+    'tests/ui/test_email_constructor.py', 'tests/ui/test_web_constructor.py',
+    'tests/ui/test_web_security.py', 'tests/test_release_demo.py',
+    'tests/test_learner_demo.py', 'tests/test_evaluation_protocol.py'
+)
+```
+
+`$python` — чинний `.venv\Scripts\python.exe` кандидата.
+**542 passed** за 436,37 с, код 0.
+
+На збереженому зрізі до інтеграції відтворено 12 застарілих тверджень
+`test_llm_token_policy.py`: вони очікували точний перелік полів без
+наявних `request_parameter` і `rejection_reason`. Оновлено лише
+очікування тесту зі збереженням перевірки точного набору полів і
+заборони витоку. Цільовий повтор `pytest -q -p no:cacheprovider --tb=short
+tests/test_llm_token_policy.py` у WSLg — **15 passed** за 1,95 с;
+той самий файл через Python Windows кандидата в окремому каталозі з
+`--noconftest` — **15 passed** за 3,21 с.
+
+Повний прогін WSLg Wayland із пісочницею Chromium:
+
+```bash
+env -u QTWEBENGINE_DISABLE_SANDBOX -u QTWEBENGINE_CHROMIUM_FLAGS \
+  -u GROQ_API_KEY -u GOOGLE_API_KEY QT_QPA_PLATFORM=wayland \
+  XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PYTHONDONTWRITEBYTECODE=1 \
+  .venv/bin/pytest -q -p no:cacheprovider --tb=short
+```
+
+**1696 passed, 5 skipped, 12 failed** за 1911,52 с, код 1. Усі
+12 збоїв — наведені вище застарілі твердження тесту діагностики Email.
+Виправлені твердження пройшли окремий цільовий повтор на тому самому
+продуктовому коді. Сукупне покриття — **1708 passed, 5 skipped**.
+Повний набір вдруге не запускався після зміни лише тесту.
+
+Живе приймання нового Windows-маршруту, повторюваність генерації та
+живе уточнення очікують перевірки власником. Живих API-викликів під час
+інтеграції — 0. **CF-LLM-003 — OPEN. Phase 12 — REVIEW / NOT ACCEPTED.**
+
+### 06.12.2026 — CF-LLM-003, підтвердження відновлення в Windows
+
+Збережено попередні записи. Історична відмова конструктора охоплювала
+різні етапи: явне відхилення провайдером суворої V3 схеми
+(`schema_rejected`), невдале формування відповідей у нейтральних
+пробах (`provider_generation_failed`), та відмову локальної
+перевірки після успішного HTTP 200 у відтворенні Phase 7 V2.
+Коди й телеметрія первинної відмови власника були обмежені;
+провайдера історичного успішного запуску Phase 7 незалежно
+встановити не вдалося. Поділ wire та канонічних перевірок збережено.
+
+Кваліфікація JSON Object Mode пройшла на одній синтетичній фікстурі
+з локальною V3 у WSL. Після інтеграції v8 точні порівняння SDK,
+валідація й офлайн-регресії наведені вище. Ця контрольна точка
+зберігає маршрут Groq GPT-OSS 120B → JSON Object Mode → сувора
+локальна `WebSlotsV3` → `WebPageV2` → `WebDraftV3` → огляд викладача.
+
+У нативному запуску з джерел власник виконав первинну генерацію
+та уточнення шапки `hdr1`. Обидві квитанції зіставлено поле в поле
+з нативним журналом. Сумарне використання — 5266 вхідних, 1972
+токени завершення (1001 міркувань), 7238 загалом, 0 повторів і 0
+fallback. Власник підтвердив preview, збереження та відкриття
+первинного Web. Порівняння власника фіксує зміну тільки заголовка,
+вступу й ідентифікатора запиту. Збереження уточнення окремо
+підтверджено читанням редакції 2 з SQLite та повторним обчисленням
+Email і source digest. Повторне відкриття уточнення в GUI лишається
+відкритим. Точні значення, час UTC/Київ та межі перевірки наведено
+в [чеклісті Windows](PHASE_12_WINDOWS_ACCEPTANCE.md#06122026--cf-llm-003-контрольна-точка-groq-web-з-джерел).
+
+Обидва вибрані рядки журналу збережено приватно з SHA-256 і описом
+походження. Оригінали скриншотів та JSON до/після не знайдені
+серед доступних файлів. Робочі джерела і нативний кандидат
+звірено за SHA-256 усіх 133 файлів. Живих викликів під час
+контрольної точки — 0. **CF-LLM-003 — OPEN. Phase 12 — REVIEW / NOT ACCEPTED.**
+
+Цільова перевірка цієї контрольної точки у WSLg Wayland зі штатною
+пісочницею Chromium:
+
+```bash
+env -u QTWEBENGINE_DISABLE_SANDBOX -u QTWEBENGINE_CHROMIUM_FLAGS \
+  -u GROQ_API_KEY -u GOOGLE_API_KEY QT_QPA_PLATFORM=wayland \
+  XDG_RUNTIME_DIR=/mnt/wslg/runtime-dir PYTHONDONTWRITEBYTECODE=1 \
+  .venv/bin/pytest -q -p no:cacheprovider --tb=short \
+  tests/test_email_live_check.py tests/test_groq_web_qualification.py \
+  tests/test_llm_gateway.py tests/test_llm_gemini.py tests/test_llm_groq.py \
+  tests/test_llm_token_policy.py tests/test_source_constructor.py \
+  tests/test_web_contracts.py tests/test_web_generation.py \
+  tests/test_web_generation_rules.py tests/test_web_materials.py \
+  tests/test_web_semantic_diagnostics.py tests/test_web_slots_v3.py \
+  tests/ui/test_email_constructor.py tests/ui/test_web_constructor.py \
+  tests/ui/test_web_security.py
+```
+
+**478 passed** за 301,02 с. Ruff lint/format і перевірка staged diff
+пройшли. Попередній повний WSLg-прогін і цільовий повтор тверджень
+Email наведені окремо у попередньому записі.

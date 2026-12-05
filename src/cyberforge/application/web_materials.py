@@ -1,6 +1,7 @@
 """Authorized generation/editing and explicit transactional Web persistence."""
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -12,7 +13,18 @@ from cyberforge.agents.web import WebScenarioAgentV2
 from cyberforge.application.email_materials import EmailMaterialService, MaterialState
 from cyberforge.domain.accounts import ApplicationError, Role
 from cyberforge.domain.scenarios import Scenario
-from cyberforge.llm.contracts import GenerationError, MaterialGenerator, Provider
+from cyberforge.llm.contracts import (
+    ErrorCategory,
+    GenerationError,
+    GenerationTelemetry,
+    MaterialGenerator,
+    Provider,
+    ValidationIssue,
+    WebSemanticRule,
+)
+from cyberforge.llm.gateway import GenerationFailure
+from cyberforge.llm.text_diagnostics import first_text_bounds
+from cyberforge.llm.web_diagnostics import WebSemanticError, first_web_semantic
 from cyberforge.persistence.models import EmailMaterial, WebMaterial
 from cyberforge.web.contracts import (
     EmailBindingV2,
@@ -30,6 +42,19 @@ STALE_MESSAGE = (
     "Збережений лист або параметри змінилися. Сайт збережено для перегляду, "
     "але він потребує нової генерації. Попередні матеріали не перезаписано."
 )
+
+
+class WebApplicationValidationError(ApplicationError):
+    def __init__(self, message: str, diagnostic: GenerationError) -> None:
+        super().__init__(message)
+        self.diagnostic = diagnostic
+
+    @classmethod
+    def binding(cls, message: str, rule: WebSemanticRule):
+        detail = WebSemanticError(rule, "application", "WebDraftV3").detail
+        return cls(
+            message, GenerationError(ErrorCategory.VALIDATION, web_semantic=detail)
+        )
 
 
 @dataclass(frozen=True)
@@ -120,7 +145,7 @@ class WebMaterialService:
                 binding,
             )
         ):
-            raise ValueError("web_source")
+            raise WebSemanticError("web_source_binding", "application", "WebDraftV3")
         return value
 
     def load(self, token, expected: Scenario) -> WebWorkspace:
@@ -168,16 +193,19 @@ class WebMaterialService:
             db, token, workspace.scenario, write=write
         )
         if self._revision(db, version.id) != workspace.revision:
-            raise ApplicationError(
-                "Сайт змінено в іншому редакторі. Чернетку залишено."
+            raise WebApplicationValidationError.binding(
+                "Сайт змінено в іншому редакторі. Чернетку залишено.", "web_revision"
             )
         email, binding = self._email(db, version, current)
         if email is None or binding is None:
-            raise ApplicationError(
-                "Спочатку збережіть валідний лист цієї версії сценарію."
+            raise WebApplicationValidationError.binding(
+                "Спочатку збережіть валідний лист цієї версії сценарію.",
+                "saved_email_binding",
             )
         if workspace.email_binding != binding:
-            raise ApplicationError(STALE_MESSAGE)
+            raise WebApplicationValidationError.binding(
+                STALE_MESSAGE, "saved_email_binding"
+            )
         return current, version, email, binding
 
     def check(self, token, workspace, *, write=True):
@@ -196,11 +224,14 @@ class WebMaterialService:
         selected_component=None,
         preset: Preset = "auto",
         theme: Theme = "academic",
+        request_id: str | None = None,
+        on_validated: Callable[[GenerationTelemetry], None] | None = None,
     ) -> WebDraftV3:
         with self.accounts.transaction() as db:
             current, _, email, binding = self._check(db, token, workspace, write=True)
         if not self.available:
             raise ApplicationError(self.provider_label)
+        result = None
         try:
             if previous is not None:
                 previous = self._validated(previous, current, email, binding)
@@ -233,7 +264,7 @@ class WebMaterialService:
                 result.draft.model_copy(
                     update={
                         "generator": MaterialGenerator.from_response(
-                            result.telemetry[-1]
+                            result.telemetry[-1], request_id=request_id
                         )
                     }
                 ),
@@ -241,12 +272,59 @@ class WebMaterialService:
                 email,
                 binding,
             )
-        except (ValidationError, ValueError, TypeError):
-            raise ApplicationError(
+        except (ValidationError, ValueError, TypeError) as error:
+            message = (
                 "Дані сайту або межі змін не пройшли перевірку. "
                 "Використовуйте синтетичний текст і дозволені компоненти."
-            ) from None
-        self.check(token, workspace)
+            )
+            text_bounds = (
+                first_text_bounds(error)
+                if result is not None and isinstance(error, ValidationError)
+                else None
+            )
+            semantic = first_web_semantic(error)
+            if text_bounds is not None or semantic is not None:
+                metadata = dict(
+                    validation_issue=ValidationIssue.TEXT_BOUNDS
+                    if text_bounds is not None
+                    else None,
+                    text_bounds=text_bounds,
+                    web_semantic=semantic,
+                )
+                diagnostic = (
+                    GenerationFailure(
+                        ErrorCategory.VALIDATION,
+                        result.telemetry[-1].model_copy(
+                            update={
+                                "status": "error",
+                                "error": ErrorCategory.VALIDATION,
+                                "validation_phase": "application",
+                                **metadata,
+                            }
+                        ),
+                    )
+                    if result is not None
+                    else GenerationError(ErrorCategory.VALIDATION, **metadata)
+                )
+                raise WebApplicationValidationError(message, diagnostic) from None
+            raise ApplicationError(message) from None
+        try:
+            self.check(token, workspace)
+        except WebApplicationValidationError as error:
+            diagnostic = GenerationFailure(
+                ErrorCategory.VALIDATION,
+                result.telemetry[-1].model_copy(
+                    update={
+                        "status": "error",
+                        "error": ErrorCategory.VALIDATION,
+                        "validation_phase": "application",
+                        "web_semantic": error.diagnostic.web_semantic,
+                    }
+                ),
+            )
+            raise WebApplicationValidationError(str(error), diagnostic) from None
+        if on_validated is not None:
+            on_validated(result.telemetry[-1])
         return value
 
     def edit(self, token, workspace, draft, page: WebPageV2) -> WebDraftV3:

@@ -20,19 +20,30 @@ from cyberforge.web.presets import wire_component
 from cyberforge.web.renderer import render_page
 
 DATE = "15 грудня"
+NEW_DATE = "9 грудня 2026 року"
+DATE_REFINEMENT = f"Зміни дати на {NEW_DATE}"
 ROLE = "координаторка гуртка"
 DISCLOSURE = "Навчальна симуляція."
 DETAILS = f"{DISCLOSURE} {DATE} зустріч проводить {ROLE}."
+SEMINAR = (
+    f"Створи інформаційну сторінку вигаданого навчального закладу з програмою "
+    f"семінару, датою проведення {NEW_DATE}, місцем проведення та описом "
+    "навчального заходу. Узгодь інформацію зі збереженим електронним листом."
+)
 
 
 class ScriptedConstructor:
-    def __init__(self, rejection):
+    def __init__(self, rejection, *, email_details=DETAILS):
         self.rejection = rejection
+        self.email_details = email_details
         self.calls = []
 
     def generate(self, request, schema):
         self.calls.append(request)
-        assert schema["additionalProperties"] is False
+        if request.response_format == "json_object":
+            assert schema is None
+        else:
+            assert schema["additionalProperties"] is False
         data = json.loads(
             request.prompt.split("BEGIN_UNTRUSTED_JSON\n")[1].split(
                 "\nEND_UNTRUSTED_JSON"
@@ -46,11 +57,17 @@ class ScriptedConstructor:
             internal_resource_id=data["context"]["internal_resource_id"],
         )
         if request.schema_version == "email-slots-v1":
+            assert request.prompt_version == "email-prompt-v5"
             payload = self.email(data, common)
         else:
-            assert request.prompt_version == "web-prompt-v3"
-            assert "Tab title: 1-150 characters" in request.prompt
+            assert request.prompt_version == (
+                "web-prompt-v8"
+                if request.provider == Provider.GROQ
+                else "web-prompt-v6"
+            )
+            assert "tab title 150; component/card title 200" in request.prompt
             assert data["email"]["slots"]["main"]["body_text"] == DETAILS
+            assert "context_token" not in data["email"]["slots"]
             payload = self.web(data, common)
         return ProviderResponse(text=json.dumps(payload, ensure_ascii=False))
 
@@ -59,7 +76,9 @@ class ScriptedConstructor:
         if previous is not None:
             assert "context_token" not in previous
             payload = previous | common
-            payload["main"]["body_text"] = f"{DISCLOSURE} {DATE}, {ROLE}."
+            if data["refinement"] == DATE_REFINEMENT:
+                assert DATE in previous["main"]["body_text"]
+                payload["main"]["body_text"] = DETAILS.replace(DATE, NEW_DATE)
             payload["main"]["subject"] = "Зміна поза межами уточнення"
             if self.rejection == "email":
                 payload["context_token"] = "private-fixture"
@@ -68,7 +87,7 @@ class ScriptedConstructor:
             sender_name=data["context"]["sender_name"],
             sender_address="teacher@club.invalid",
             subject="Зустріч читацького гуртка",
-            body_text=DETAILS,
+            body_text=self.email_details,
         )
         return common | dict(
             main=main,
@@ -86,7 +105,13 @@ class ScriptedConstructor:
             dict(id="footer", type="footer", text="Вигадана бібліотека"),
         ]
         tab_title = "Оголошення гуртка"
-        if self.rejection == "web":
+        if data["operation"] == "initial" and data["instructor_instruction"] == SEMINAR:
+            assert previous is None and "refinement_scope" not in data
+            components[1]["text"] = (
+                f"{DISCLOSURE} {NEW_DATE}. Місце: бібліотека. "
+                f"Програма: обговорення книжок. Захід проводить {ROLE}."
+            )
+        if self.rejection == "web" and previous is not None:
             tab_title = "private-fixture" * 15
         if previous is not None:
             components[1]["title"] = "Дата зустрічі"
@@ -97,7 +122,9 @@ class ScriptedConstructor:
             color_mode="light",
             layout="standard",
             components=[
-                wire_component(dict(component, variant="standard"))
+                dict(component, variant="standard")
+                if common["schema_version"] == "web-slots-v3"
+                else wire_component(dict(component, variant="standard"))
                 for component in components
             ],
         )
@@ -142,16 +169,6 @@ def test_source_constructor(scenario_env, monkeypatch, route, model, rejection):
     assert emails.load(token, scenario) == saved_email
 
     web_workspace = web.load(token, scenario)
-    if rejection == "web":
-        with pytest.raises(GenerationError, match="validation") as caught:
-            web.generate(token, web_workspace, preset="notice")
-        assert caught.value.validation_issue == ValidationIssue.TEXT_BOUNDS
-        assert caught.value.diagnostics is None
-        assert "private-fixture" not in str(caught.value)
-        assert web.load(token, scenario).state == MaterialState.EMPTY
-        assert len(provider.calls) == 2
-        return
-
     page = web.generate(token, web_workspace, preset="notice")
     assert web.load(token, scenario).state == MaterialState.EMPTY
     assert page.page.internal_resource_id == email.slots.internal_resource_id
@@ -160,25 +177,35 @@ def test_source_constructor(scenario_env, monkeypatch, route, model, rejection):
     saved_page = web.save(token, web_workspace, page)
     assert web.load(token, scenario) == saved_page
 
-    refined_page = web.generate(
-        token,
-        saved_page,
-        previous=page,
-        refinement="Уточніть заголовок оголошення.",
-        refinement_scope="component",
-        selected_component="notice",
-        preset="notice",
-    )
-    assert "Дата зустрічі" in render_page(refined_page.page).html
-    assert refined_page.page.components[::2] == page.page.components[::2]
+    def refine_web():
+        return web.generate(
+            token,
+            saved_page,
+            previous=saved_page.draft,
+            refinement="Уточніть заголовок оголошення.",
+            refinement_scope="component",
+            selected_component="notice",
+            preset="notice",
+        )
+
+    if rejection == "web":
+        with pytest.raises(GenerationError, match="validation") as caught:
+            refine_web()
+        assert caught.value.validation_issue == ValidationIssue.TEXT_BOUNDS
+        assert caught.value.diagnostics is None
+        assert "private-fixture" not in str(caught.value)
+    else:
+        refined_page = refine_web()
+        assert "Дата зустрічі" in render_page(refined_page.page).html
+        assert refined_page.page.components[::2] == page.page.components[::2]
     assert web.load(token, scenario) == saved_page
 
     def refine_email():
         return emails.generate(
             token,
             saved_email,
-            previous=email,
-            refinement="Скоротіть лише основний текст. Збережіть дату й роль.",
+            previous=emails.load(token, scenario).draft,
+            refinement=DATE_REFINEMENT,
             refinement_scope="main_body",
         )
 
@@ -190,9 +217,15 @@ def test_source_constructor(scenario_env, monkeypatch, route, model, rejection):
         assert "private-fixture" not in str(caught.value)
     else:
         refined_email = refine_email()
-        assert refined_email.slots.main.body_text == f"{DISCLOSURE} {DATE}, {ROLE}."
-        assert refined_email.slots.main.subject == email.slots.main.subject
-        assert refined_email.slots.background == email.slots.background
+        corrected_body = DETAILS.replace(DATE, NEW_DATE)
+        assert refined_email.slots.main.body_text == corrected_body
+        assert refined_email.artifact.body_text == corrected_body
+        assert refined_email.slots.context_token != email.slots.context_token
+        expected = email.model_dump(mode="json")
+        expected["slots"]["main"]["body_text"] = corrected_body
+        expected["artifact"]["body_text"] = corrected_body
+        expected["slots"]["context_token"] = refined_email.slots.context_token
+        assert refined_email.model_dump(mode="json") == expected
     assert emails.load(token, scenario) == saved_email
     assert len(provider.calls) == 4
 
@@ -244,6 +277,313 @@ def test_interactive_mock_and_vault_switch(scenario_env, tmp_path, monkeypatch):
     assert web.generate(teacher, web.load(teacher, scenario), preset="notice")
 
 
+@pytest.mark.parametrize(
+    "initial_web,failure,expected_message,expected_code",
+    [
+        (
+            True,
+            "incompatible",
+            "містить несумісне поле",
+            "validation.incompatible_component_property",
+        ),
+        (True, "unsafe_text", "порушує правила перевірки", "validation.local_rule"),
+        (True, "overflow", "Перевищено допустиму довжину", "validation.text_bounds"),
+        (True, "empty", "поле не заповнено", "validation.text_bounds"),
+        (True, "whitespace_only", "лише пробільні символи", "validation.text_bounds"),
+        (True, "log_unavailable", "поле не заповнено", "validation.text_bounds"),
+    ]
+    + [
+        (initial, *case)
+        for initial in (False, True)
+        for case in (
+            (None, None, None),
+            ("json", "некоректний JSON", "validation.invalid_json"),
+            ("schema", "очікуваній схемі", "validation.wire_schema"),
+            ("context", "поточним запитом", "validation.context_token"),
+            (
+                "provider",
+                "Провайдер відхилив структуровану генерацію",
+                "provider.invalid_request.json_validate_failed",
+            ),
+            ("truncated", "обмеження обсягу", "provider.validation.output_limit"),
+            ("refusal", "перевіркою безпеки", "provider.safety_refusal"),
+        )
+    ],
+)
+def test_generation_messages_and_saved_state(
+    qtbot,
+    scenario_env,
+    caplog,
+    constructor_log,
+    initial_web,
+    failure,
+    expected_message,
+    expected_code,
+):
+    import httpx
+
+    from cyberforge.ui.shell import MainWindow
+    from tests.test_llm_groq import adapter, payload
+
+    synthetic_private = "private-fixture"
+    provider_request_id = "req_00000000000000000000000001"
+    calls = []
+    invalid_title = {
+        "overflow": synthetic_private * 15,
+        "empty": "",
+        "whitespace_only": " 	",
+        "log_unavailable": "",
+    }
+    if failure == "log_unavailable":
+        from cyberforge.ui import constructor_diagnostics
+
+        # A directory at the destination forces an actual file-open failure.
+        constructor_log.mkdir()
+        assert constructor_diagnostics.diagnostic_path() == constructor_log
+
+    def transport(request):
+        calls.append(request)
+        body = json.loads(request.content)
+        web_request = "WebSlotsV3" in body["messages"][0]["content"]
+        assert body["response_format"]["type"] == (
+            "json_object" if web_request else "json_schema"
+        )
+        if web_request:
+            assert body["response_format"] == {"type": "json_object"}
+        if failure == "provider":
+            return httpx.Response(
+                400,
+                headers={"x-request-id": provider_request_id},
+                json={
+                    "error": {
+                        "type": "invalid_request_error",
+                        "code": "json_validate_failed",
+                        "message": synthetic_private,
+                        "failed_generation": synthetic_private,
+                    }
+                },
+            )
+        prompt = json.loads(request.content)["messages"][0]["content"]
+        source = json.loads(
+            prompt.split("BEGIN_UNTRUSTED_JSON\n")[1].split("\nEND_UNTRUSTED_JSON")[0]
+        )
+        is_email = "email" not in source
+        if initial_web:
+            assert not is_email
+            assert NEW_DATE in source["email"]["slots"]["main"]["body_text"]
+            assert "email_binding" not in source
+        common = dict(
+            schema_version="email-slots-v1" if is_email else "web-slots-v3",
+            context_token=(
+                synthetic_private if failure == "context" else source["context_token"]
+            ),
+            internal_resource_id=source["context"]["internal_resource_id"],
+        )
+        fixture = ScriptedConstructor(None)
+        candidate = (fixture.email if is_email else fixture.web)(source, common)
+        if failure in invalid_title:
+            assert source["operation"] == "initial" and source["previous"] is None
+            assert source["preset"] == "auto" and source["theme"] == "academic"
+            candidate["tab_title"] = invalid_title[failure]
+        if failure == "incompatible":
+            candidate["components"][0]["items"] = [
+                {"title": synthetic_private, "text": synthetic_private}
+            ]
+        if failure == "unsafe_text":
+            candidate["components"][-1]["text"] = f"<{synthetic_private}>"
+        if failure == "schema":
+            del candidate["context_token"]
+        content = synthetic_private if failure == "json" else json.dumps(candidate)
+        finish = "length" if failure == "truncated" else "stop"
+        refusal = synthetic_private if failure == "refusal" else None
+        return httpx.Response(
+            200,
+            headers={"x-request-id": provider_request_id},
+            json=payload(content, finish=finish, refusal=refusal),
+        )
+
+    env = scenario_env
+    token = env.tokens["teacher"]
+    route = Provider.GROQ
+    gateway = LLMGateway(
+        GatewayConfig(provider=route, model="openai/gpt-oss-120b", max_retries=0),
+        {route: adapter(transport)},
+    )
+    saved_details = DETAILS.replace(DATE, NEW_DATE) if initial_web else DETAILS
+    offline_email = EmailMaterialService(
+        env.service,
+        LLMGateway(
+            gateway.config,
+            {route: ScriptedConstructor(None, email_details=saved_details)},
+        ),
+    )
+    offline_web = WebMaterialService(offline_email)
+    scenario = env.service.create(
+        token,
+        dict(
+            topic="Оголошення семінару",
+            difficulty="beginner",
+            description=f"Оголосіть зустріч {DATE}. Вкажіть роль {ROLE}.",
+        ),
+    )
+    for service in (offline_email,) if initial_web else (offline_email, offline_web):
+        loaded = service.load(token, scenario)
+        service.save(token, loaded, service.generate(token, loaded))
+
+    saved_email = offline_email.load(token, scenario)
+    emails = EmailMaterialService(env.service, gateway)
+    web = WebMaterialService(emails)
+    window = MainWindow(env.accounts, emails, web)
+    qtbot.addWidget(
+        window, before_close_func=lambda widget: widget.scenario_page.clear()
+    )
+    window.show()
+    window._authenticated(token)
+    web_case = (window.scenario_page.web_page, "scope", "text")
+    email_case = (window.scenario_page.email_page, "refinement_scope", "main_body")
+    for page, scope, scope_value in (
+        (web_case,) if initial_web else (email_case, web_case)
+    ):
+        page.open(scenario, editable=True)
+        saved = page.workspace
+        assert saved.state == (
+            MaterialState.EMPTY if initial_web else MaterialState.SAVED
+        )
+        options = getattr(page, scope)
+        options.setCurrentIndex(options.findData(scope_value))
+        if initial_web:
+            assert not options.isEnabled()
+        page.refinement.setPlainText(SEMINAR if initial_web else DATE_REFINEMENT)
+        page.generate_button.click()
+        qtbot.waitUntil(lambda page=page: not page.running, timeout=10000)
+        if failure is None:
+            assert page.unsaved and page.draft != saved.draft
+            if scope_value == "text":
+                generator = page.draft.generator
+                assert generator.provider == Provider.GROQ
+                assert generator.response_format == "json_object"
+                request_id = generator.request_id
+                assert request_id in page.message.text()
+                text = constructor_log.with_name(
+                    "constructor-successes.jsonl"
+                ).read_text(encoding="utf-8")
+                assert all(
+                    private not in text for private in (SEMINAR, DETAILS, "Bearer")
+                )
+                proof = json.loads(text)
+                assert proof["request_id"] == request_id
+                assert proof["provider_request_id"] == provider_request_id
+                assert proof["actual_model"] == "openai/gpt-oss-120b"
+                assert proof["prompt_version"] == "web-prompt-v8"
+                assert proof["schema_version"] == "web-slots-v3"
+                assert proof["response_format"] == "json_object"
+                assert proof["attempt"] == 1 and proof["retry_count"] == 0
+                assert proof["finish_reason"] == "stop" and not proof["fallback"]
+                assert proof["outcome"] == "pending_review"
+                for field in (
+                    "wire_validation",
+                    "canonical_validation",
+                    "application_validation",
+                    "source_binding",
+                ):
+                    assert proof[field] == "passed"
+            if initial_web:
+                html = render_page(page.draft.page).html
+                assert (
+                    NEW_DATE in html and ROLE in html and "обговорення книжок" in html
+                )
+                assert page.draft.email_binding == saved.email_binding
+            if scope_value == "main_body":
+                assert page.draft.slots.main.body_text == DETAILS.replace(
+                    DATE, NEW_DATE
+                )
+        else:
+            assert expected_message in page.message.text()
+            assert expected_code in page.message.text()
+            assert synthetic_private not in page.message.text()
+            assert page.draft == saved.draft and not page.unsaved
+            assert synthetic_private not in caplog.text
+            request_id = page.message.text().split("Ідентифікатор запиту: ")[1]
+            if failure != "log_unavailable":
+                records = constructor_log.read_text(encoding="utf-8")
+                assert synthetic_private not in records and SEMINAR not in records
+                assert DETAILS not in records and "Authorization" not in records
+                record = next(
+                    row
+                    for line in records.splitlines()
+                    if (row := json.loads(line))["request_id"] == request_id
+                )
+                assert record["diagnostic_code"] == expected_code
+                if scope_value == "text":
+                    assert record["response_format"] == "json_object"
+                    assert record["provider_request_id"] == provider_request_id
+                if failure in {"incompatible", "unsafe_text"}:
+                    detail = record["semantic_detail"]
+                    assert record["validation_phase"] == "provider_output"
+                    assert (
+                        record["attempt"] == 1 and record["response_received"] is True
+                    )
+                    if failure == "incompatible":
+                        assert "«header»" in page.message.text()
+                        assert "«items»" in page.message.text()
+                        assert detail == {
+                            "rule": "incompatible_component_property",
+                            "validation_stage": "structured_output",
+                            "contract": "WebSlotsV3",
+                            "component_index": 0,
+                            "component_type": "header",
+                            "property": "items",
+                        }
+                    else:
+                        assert (
+                            detail["rule"] == "unsafe_text"
+                            and detail["component_type"] == "footer"
+                        )
+                if failure == "context" and scope_value == "text":
+                    assert record["validation_phase"] == "agent"
+                    assert record["semantic_detail"]["rule"] == "context_token"
+                if failure in invalid_title:
+                    assert record["material_type"] == "web"
+                    assert record["operation"] == "initial" and record["attempt"] == 1
+                    assert (
+                        record["provider"] == "groq"
+                        and record["model"] == "openai/gpt-oss-120b"
+                    )
+                    assert (
+                        record["prompt_version"] == "web-prompt-v8"
+                        and record["schema_version"] == "web-slots-v3"
+                    )
+                    assert (
+                        record["response_received"] is True
+                        and record["finish_reason"] == "stop"
+                    )
+                    assert record["outcome"] == "validation_failed"
+                    assert (
+                        record["contract"] == "WebPageV2"
+                        and record["validation_stage"] == "canonical_page"
+                    )
+                    assert (
+                        record["field_path"] == "tab_title"
+                        and record["reason"] == failure
+                    )
+                    assert (
+                        record["actual_length"] == len(invalid_title[failure])
+                        and record["max_length"] == 150
+                    )
+        assert emails.load(token, scenario) == saved_email
+        assert page.service.load(token, scenario) == saved
+        if initial_web and failure is None:
+            draft = page.draft
+            assert page.save()
+            page.open(scenario, editable=True)
+            assert page.draft == draft and page.workspace.state == MaterialState.SAVED
+            assert draft.generator.request_id in page.provider.toolTip()
+    if failure:
+        assert f"stage={'web_initial' if initial_web else 'web_refine'}" in caplog.text
+        assert "prompt_version=web-prompt-v8" in caplog.text
+    assert len(calls) == (1 if initial_web else 2)
+
+
 def test_provider_switch_in_window_with_sdk_transports(
     qtbot, scenario_env, tmp_path, monkeypatch
 ):
@@ -283,7 +623,13 @@ def test_provider_switch_in_window_with_sdk_transports(
         )
         email = "email_binding" not in data and "preset" not in data
         common = dict(
-            schema_version="email-slots-v1" if email else "web-slots-v2",
+            schema_version=(
+                "email-slots-v1"
+                if email
+                else "web-slots-v3"
+                if groq
+                else "web-slots-v2"
+            ),
             context_token=data["context_token"],
             internal_resource_id=data["context"]["internal_resource_id"],
         )
@@ -362,3 +708,69 @@ def test_provider_switch_in_window_with_sdk_transports(
     assert calls == [
         (groq, email) for groq in (True, False) for email in (True, False, False, True)
     ]
+
+
+def test_constructor_log_rotates_and_generic_text_bounds_falls_back(
+    tmp_path, monkeypatch
+):
+    from cyberforge.llm.provider_errors import constructor_generation_message
+    from cyberforge.ui import constructor_diagnostics
+
+    path = tmp_path / "constructor-failures.jsonl"
+    monkeypatch.setattr(constructor_diagnostics, "diagnostic_path", lambda: path)
+    monkeypatch.setattr(constructor_diagnostics, "_MAX_BYTES", 400)
+    legacy = GenerationError(
+        ErrorCategory.VALIDATION, validation_issue=ValidationIssue.TEXT_BOUNDS
+    )
+    assert constructor_generation_message(legacy) == (
+        "Текст виходить за дозволені межі довжини.\nКод: validation.text_bounds"
+    )
+    identifiers = [f"{index:032x}" for index in range(8)]
+    for identifier in identifiers:
+        assert constructor_diagnostics.record_failure(
+            identifier, "web_initial", error=legacy
+        )
+    files = sorted(tmp_path.iterdir())
+    assert [file.name for file in files] == [
+        path.name,
+        f"{path.name}.1",
+        f"{path.name}.2",
+    ]
+    records = [json.loads(file.read_text(encoding="utf-8")) for file in files]
+    assert [record["request_id"] for record in records] == list(
+        reversed(identifiers[-3:])
+    )
+    assert all(
+        record["diagnostic_code"] == "validation.text_bounds" for record in records
+    )
+    assert all(
+        "field_path" not in record and "attempt" not in record for record in records
+    )
+
+
+def test_optional_diagnostic_formatter_failures_keep_validation_code(monkeypatch):
+    from cyberforge.ui import constructor_diagnostics, email_worker
+
+    def broken_formatter(_error):
+        raise ValueError("private-fixture")
+
+    monkeypatch.setattr(
+        constructor_diagnostics, "constructor_generation_diagnostic", broken_formatter
+    )
+    monkeypatch.setattr(
+        email_worker, "constructor_generation_diagnostic", broken_formatter
+    )
+    request_id = "0" * 32
+    error = GenerationError(
+        ErrorCategory.VALIDATION,
+        validation_issue=ValidationIssue.INCOMPATIBLE_COMPONENT_PROPERTY,
+    )
+    worker = email_worker.EmailWorker(
+        email_worker.RequestIdentity(request_id, "", 1, 1, 1, 1, 1),
+        email_worker.WorkerSignals(),
+        lambda: None,
+        stage="web_initial",
+    )
+    message = worker._generation_error_message(error)
+    assert "Код: validation.incompatible_component_property" in message
+    assert request_id in message and "private-fixture" not in message

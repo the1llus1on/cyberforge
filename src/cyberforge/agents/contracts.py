@@ -51,8 +51,11 @@ def safe_text(value: str) -> None:
             raise ValueError("external_reference")
 
 
+RESOURCE_ID_PATTERN = r"[a-zA-Z0-9_-]{1,64}"
+
+
 def resource_id(value: str) -> None:
-    if re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", value) is None:
+    if re.fullmatch(RESOURCE_ID_PATTERN, value) is None:
         raise ValueError("resource_id")
 
 

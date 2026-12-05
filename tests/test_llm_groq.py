@@ -167,3 +167,72 @@ def test_missing_credentials_never_initializes_sdk():
 
     with pytest.raises(GenerationError, match="missing_credentials"):
         GroqProvider(None, client_factory=forbidden).generate(request(), None)
+
+
+@pytest.mark.parametrize(
+    "provider_code,message,reason",
+    [
+        ("json_validate_failed", "Private response", "provider_generation_failed"),
+        ("invalid_json_schema", "Private schema", "schema_rejected"),
+        ("unsupported_response_format", "", "unsupported_response_format"),
+        ("parameter_unknown", "", "invalid_parameter"),
+        ("unknown", "Unsupported schema keyword: secret", "unsupported_schema_keyword"),
+        (None, "Schema is too complex: secret", "schema_complexity"),
+        (None, "Incompatible parameters: secret", "incompatible_parameters"),
+        (None, "Invalid request parameter: secret", "invalid_parameter"),
+        (None, "Invalid schema: secret", "schema_rejected"),
+        (None, "Failed to generate JSON: secret", "provider_generation_failed"),
+        (None, "Private message containing invalid schema: secret", None),
+    ],
+)
+def test_structured_rejection_retains_only_allowlisted_metadata(
+    provider_code, message, reason, caplog
+):
+    caplog.set_level("DEBUG")
+
+    def handler(req):
+        return httpx.Response(
+            400,
+            json={
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": provider_code,
+                    "param": "response_format.json_schema.schema",
+                    "message": message,
+                    "failed_generation": "owner-private-output",
+                }
+            },
+        )
+
+    with pytest.raises(GenerationError) as caught:
+        adapter(handler).generate(request(), Message.model_json_schema())
+    error = caught.value
+    assert error.category == ErrorCategory.REQUEST
+    assert error.response_received is True
+    assert error.diagnostics.rejection_reason == reason
+    assert error.diagnostics.request_parameter == "response_format.json_schema.schema"
+    assert "secret" not in error.diagnostics.model_dump_json()
+    assert "owner-private-output" not in caplog.text
+
+
+def test_generic_structured_rejection_keeps_unknown_reason_and_discards_unknown_path():
+    provider = adapter(
+        lambda req: httpx.Response(
+            400,
+            json={
+                "error": {
+                    "type": "invalid_request_error",
+                    "code": "private-unknown-code",
+                    "param": "response_format.json_schema.schema.private-property",
+                    "message": "Private unclassified provider rejection",
+                }
+            },
+        )
+    )
+    with pytest.raises(GenerationError) as caught:
+        provider.generate(request(), Message.model_json_schema())
+    assert caught.value.diagnostics.model_dump(exclude_none=True) == {
+        "error_type": "invalid_request_error",
+        "http_status": 400,
+        "kind": "invalid_request",
+    }
