@@ -77,8 +77,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Відкрити стандартний приватний профіль Windows",
     )
     args = parser.parse_args(argv)
-    if sys.platform == "win32" and not any(vars(args).values()):
-        args.interactive_profile = True
     if args.private_profile and (sys.platform != "win32" or args.database):
         parser.error("--private-profile потребує стандартного сховища Windows.")
     if args.smoke_result and not args.smoke_test:

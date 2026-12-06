@@ -584,8 +584,9 @@ def test_generation_messages_and_saved_state(
     assert len(calls) == (1 if initial_web else 2)
 
 
+@pytest.mark.parametrize("interactive", [False, True], ids=["standard", "interactive"])
 def test_provider_switch_in_window_with_sdk_transports(
-    qtbot, scenario_env, tmp_path, monkeypatch
+    qtbot, scenario_env, tmp_path, monkeypatch, interactive
 ):
     import httpx
     from pydantic import SecretStr
@@ -598,11 +599,14 @@ def test_provider_switch_in_window_with_sdk_transports(
     from tests.test_llm_groq import payload
 
     env = scenario_env
-    profile = PrivateProfile(tmp_path / "interactive")
+    profile = PrivateProfile(tmp_path / ("interactive" if interactive else "private"))
     vault = InMemoryStore()
     settings = ProviderSettings(env.accounts, profile, lambda _: vault)
     emails = EmailMaterialService(
-        env.service, create_gateway(), interactive=True, provider_settings=settings
+        env.service,
+        create_gateway(),
+        interactive=interactive,
+        provider_settings=settings,
     )
     web = WebMaterialService(emails)
     window = MainWindow(env.accounts, emails, web, provider_settings=settings)
@@ -662,6 +666,11 @@ def test_provider_switch_in_window_with_sdk_transports(
         if provider != Provider.MOCK:
             settings.replace_key(admin, provider.value, SecretStr("fixture"))
         panel._activate()
+        if provider == Provider.MOCK and not interactive:
+            assert not emails.available
+            assert all("Активуйте провайдера" in p.provider.text() for p in (ep, wp))
+            window._signed_out()
+            continue
         assert all(model in p.provider.text() for p in (ep, wp))
         window._signed_out()
         teacher = env.accounts.login("teacher", env.password)

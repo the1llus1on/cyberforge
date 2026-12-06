@@ -1,10 +1,12 @@
 """Recreate the versioned demo without touching the normal profile or network."""
 
 import json
+import os
 import socket
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
@@ -122,20 +124,154 @@ def test_versioned_demo_reproducible_with_private_random_credentials(
     assert sentinel.read_text() == "normal profile state"
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows profile entry point")
-def test_windows_default_startup_and_reopen(tmp_path):
-    # Real Qt window and production main; redirect only the Qt data directory.
-    script = """
+def run_windows_startup(tmp_path, hooks, *args, packaged=False):
+    # Each process creates real Qt objects and uses a disposable AppLocalDataLocation.
+    launcher = """
 import sys
+from contextlib import nullcontext
 from PySide6.QtCore import QStandardPaths, QTimer
-from cyberforge.ui.shell import MainWindow
 from cyberforge.main import main
+from cyberforge.persistence import windows_profile
+from cyberforge.ui.data_recovery import BootstrapDialog
+from cyberforge.ui.shell import MainWindow
+
 QStandardPaths.writableLocation = lambda _: sys.argv[1]
+if sys.argv[2] == "packaged":
+    sys.frozen = True
+    windows_profile.release_instance = nullcontext
+"""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("CYBERFORGE_")
+        and key.upper() not in {"GROQ_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"}
+    }
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            launcher + hooks + "\nraise SystemExit(main(sys.argv[3:]))",
+            str(tmp_path),
+            "packaged" if packaged else "source",
+            *args,
+        ],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        timeout=90,
+    )
+
+
+def read_profile_rows(path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        return list(db.iterdump())
+
+
+def assert_pristine_scenario_tables(path, users):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            ("0008_evaluations",)
+        ]
+        assert db.execute("SELECT count(*) FROM users").fetchone() == (users,)
+        for table in (
+            "learning_groups",
+            "group_instructors",
+            "group_learners",
+            "scenarios",
+            "scenario_versions",
+            "email_materials",
+            "web_materials",
+            "scenario_links",
+            "rubric_definitions",
+            "publication_reviews",
+            "scenario_publications",
+            "publication_groups",
+            "publication_grant_audit",
+            "scenario_attempts",
+            "attempt_events",
+            "evaluation_results",
+            "evaluation_criteria",
+            "mentor_feedback",
+        ):
+            assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
+
+
+CANCEL_BOOTSTRAP = """
+def cancel(dialog):
+    dialog.reject()
+    return dialog.result()
+BootstrapDialog.exec = cancel
+def unexpected_window(window):
+    raise AssertionError("bootstrap cancellation opened the application")
+MainWindow.show = unexpected_window
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows profile entry point")
+@pytest.mark.parametrize("packaged", [False, True], ids=["source", "frozen-entry"])
+def test_windows_default_startup_bootstraps_private_profile(tmp_path, packaged):
+    standard = tmp_path / "private"
+    database = standard / "cyberforge.sqlite3"
+    run_windows_startup(tmp_path, CANCEL_BOOTSTRAP, packaged=packaged)
+    assert_pristine_scenario_tables(database, users=0)
+    bootstrap = """
+def create(dialog):
+    dialog.username.setText("first_admin")
+    dialog.name.setText("First Administrator")
+    dialog.password.setText("test-password-123")
+    dialog.confirmation.setText("test-password-123")
+    dialog.create_account()
+    return dialog.result()
+BootstrapDialog.exec = create
+"""
+    reopen = """
+def unexpected_bootstrap(dialog):
+    raise AssertionError("existing account should skip administrator bootstrap")
+BootstrapDialog.exec = unexpected_bootstrap
+"""
+    window_checks = """
+from cyberforge.domain.accounts import Role
+
+show = MainWindow.show
+def opened(window):
+    show(window)
+    assert not window.emails.interactive
+    assert not window.emails.available
+    assert window.emails.selected_route() is None
+    settings = window.emails.provider_settings
+    assert settings is not None
+    prefix = settings._store_factory("0" * 32).prefix
+    assert prefix == "CyberForge/stable/" + "0" * 32 + "/"
+    assert window.provider_page is not None
+    token = window.accounts.login("first_admin", "test-password-123")
+    assert window.accounts.current(token).role is Role.ADMINISTRATOR
+    window.accounts.logout(token)
+    QTimer.singleShot(10, window.close)
+MainWindow.show = opened
+"""
+    run_windows_startup(tmp_path, bootstrap + window_checks, packaged=packaged)
+    assert_pristine_scenario_tables(database, users=1)
+    before = read_profile_rows(database)
+    run_windows_startup(tmp_path, reopen + window_checks, packaged=packaged)
+    run_windows_startup(
+        tmp_path, reopen + window_checks, "--private-profile", packaged=packaged
+    )
+    assert read_profile_rows(database) == before
+    assert not (standard / CREDENTIALS_NAME).exists()
+    assert not (tmp_path / "CyberForge-interactive-v1").exists()
+    assert not (tmp_path / "CyberForge-demo-v1").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows profile entry point")
+def test_windows_explicit_profiles_are_isolated(tmp_path):
+    script = """
 show = MainWindow.show
 def opened(window):
     show(window)
     assert window.emails.interactive
     settings = window.emails.provider_settings
+    prefix = settings._store_factory("0" * 32).prefix
+    assert prefix == "CyberForge/interactive/" + "0" * 32 + "/"
     if settings.path.exists():
         assert "openai/gpt-oss-120b" in window.scenario_page.email_page.provider.text()
         assert "openai/gpt-oss-120b" in window.scenario_page.web_page.provider.text()
@@ -153,25 +289,31 @@ def opened(window):
         accounts.logout(token)
     QTimer.singleShot(10, window.close)
 MainWindow.show = opened
-raise SystemExit(main(sys.argv[2:]))
 """
-
-    def launch(*args):
-        subprocess.run(
-            [sys.executable, "-c", script, str(tmp_path), *args], check=True, timeout=90
-        )
-
-    launch()
+    run_windows_startup(tmp_path, script, "--interactive-profile")
     profile = tmp_path / "CyberForge-interactive-v1" / "lesson-v1"
     credentials = (profile / CREDENTIALS_NAME).read_bytes()
     database = profile / "cyberforge.sqlite3"
-    with sqlite3.connect(database) as db:
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         assert db.execute("select count(*) from users").fetchone() == (7,)
         assert db.execute("select count(*) from learning_groups").fetchone() == (2,)
-        before = list(db.iterdump())
-    launch("--interactive-profile")
-    launch()
-    with sqlite3.connect(database) as db:
-        assert list(db.iterdump()) == before
-    assert (profile / CREDENTIALS_NAME).read_bytes() == credentials
+        assert db.execute("select count(*) from scenario_publications").fetchone() == (
+            1,
+        )
+    before = read_profile_rows(database)
     assert not (tmp_path / "private").exists()
+    run_windows_startup(tmp_path, CANCEL_BOOTSTRAP)
+    standard = tmp_path / "private" / "cyberforge.sqlite3"
+    assert_pristine_scenario_tables(standard, users=0)
+    run_windows_startup(tmp_path, script, "--interactive-profile")
+    run_windows_startup(tmp_path, "", "--demo-profile", "--init-demo")
+    demo = tmp_path / "CyberForge-demo-v1" / "lesson-v1"
+    assert (demo / CREDENTIALS_NAME).read_bytes() != credentials
+    demo_database = demo / "cyberforge.sqlite3"
+    with closing(sqlite3.connect(demo_database.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("select count(*) from scenario_publications").fetchone() == (
+            1,
+        )
+    assert read_profile_rows(database) == before
+    assert (profile / CREDENTIALS_NAME).read_bytes() == credentials
+    assert_pristine_scenario_tables(standard, users=0)

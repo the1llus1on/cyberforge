@@ -5533,3 +5533,145 @@ env -u QTWEBENGINE_DISABLE_SANDBOX -u QTWEBENGINE_CHROMIUM_FLAGS \
 **478 passed** за 301,02 с. Ruff lint/format і перевірка staged diff
 пройшли. Попередній повний WSLg-прогін і цільовий повтор тверджень
 Email наведені окремо у попередньому записі.
+
+### 06.12.2026 — Phase 12, верифікація наскрізного проходження
+
+На HEAD `68e9ae892dffdc7c66fe2d02d9c236902985723e` зіставлено 133
+файли нативного кандидата з Git і попереднім SHA-256 маніфестом.
+GitHub MCP підтвердив Draft PR #19 і три успішні jobs run 47580442819.
+SQLite діагностовано через `mode=ro` та `PRAGMA query_only=ON`. SHA-256
+файлу до й після перевірки збігся. Власник підтвердив reopen сценарію 3 v1
+після уточнення. Для сценарію 4 v1 підтверджено збіг нативної квитанції
+Groq Web з request ID збереженої чернетки, перевірено Email binding, Web
+source digest та instructor review publication 2 для групи A.
+Квитанцію хмарної генерації Email для цієї редакції не знайдено.
+Збережений Email має прострочений RSVP, який не повторюється в Web.
+
+Двічі для кожної спроби відтворено canonical evidence/result з упорядкованих
+подій і точних immutable sources. SAFE_DECLINE — 2/2, 100,00%. WEB_VISITED —
+1/3, 33,33%. Зміна runtime UUID і часу оцінки в контрольному порівнянні
+змінює фінальний відбиток результату. Аналіз read-only service path та
+незалежна SQL звірка відтворили 3/2/2, 66,66% (half-even від 66,665),
+50,00% Web, 0 confirmations та 0 synthetic submissions. Перевірено обидва
+вже збережені офлайн-пояснення Mentor і відмови неуповноваженим
+синтетичним ролям. Два проходження сценарію 1 обліковано окремо.
+Точні події, критерії та UTC, межі джерел, UX спостереження й залишок
+приймання описані в [чеклісті Windows](PHASE_12_WINDOWS_ACCEPTANCE.md#06122026--наскрізне-приймання-сценарію-4-з-джерел).
+
+Приватний маніфест `.local/phase12-e2e-20261206/manifest.json` посилається
+на оригінальний журнал, SHA-256 витягів, протокол до виконання, результати
+повтору й джерела власника. Доступні файли не містили оригіналів обох
+згаданих знімків. Нових викликів LLM — 0. Коду, записів профілю,
+пакетів, commit або PR не змінювали.
+
+Локальні додаткові перевірки з WSL:
+
+```bash
+env -u GROQ_API_KEY -u GOOGLE_API_KEY -u GEMINI_API_KEY \
+  PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen \
+  .venv/bin/pytest -q -p no:cacheprovider tests/test_scoring.py \
+  tests/test_evaluation.py tests/test_analytics.py tests/test_scenario_integration.py \
+  tests/test_advisory_integration.py tests/test_release_demo.py
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+git diff --check
+```
+
+Pytest — 264 passed, 2 skipped (native Credential Manager та Windows profile
+entry point). Ruff lint, format (201 файлів) і diff check пройшли. Повний
+pytest підтверджено на Ubuntu й Windows Server через exact-HEAD CI.
+Нового повного прогону локально та нового фізичного GUI-прогону не було.
+**CF-LLM-003 — OPEN. Phase 12 — REVIEW / NOT ACCEPTED.**
+
+### 06.12.2026 — Фінальне приймання й офлайн-захист, підготовка
+
+Зафіксовано [протокол власника](PHASE_12_WINDOWS_ACCEPTANCE.md#06122026--підготовка-фінального-приймання-та-захисту)
+для `68e9ae892dffdc7c66fe2d02d9c236902985723e`. GitHub MCP підтвердив
+Draft PR #19 і три успішні exact-HEAD jobs. Завантажено artifact
+15958491996 й перераховано зовнішній SHA-256 та два package digest.
+Звірено CRLF source TAR і lockfile, portable CRC, notices,
+dependency inventory та PE certificate tables. CI-комплект
+має hosted manifest Windows Server 2022; рецепт нативного
+Windows 11 x64 і фізична матриця для ZIP/setup наведені в чеклісті.
+
+Приватний маніфест попереднього аудиту (31 файл) збігся за хешами
+й розмірами. SHA-256 SQLite власника збігся з попереднім read-only
+аудитом, WAL/SHM відсутні. Три Web success та чотири Web failure
+рядки нативного журналу не дали Email inference receipt; два
+оригінальні знімки лишаються недоступними. Публікацію 2 та оцінки
+збережено. Створено локальний виключно синтетичний комплект у
+`.local/phase12-final-fixtures-20261206` штатним init і сервісом
+сценаріїв, із Mock-публікацією та трьома чернетками. Перевірено
+одну змінну для кожного порівняння A/B та A/A′. Провайдерських
+dispatch — 0; install, rebuild і Git-публікації не виконувалися.
+
+Перевірки цього інкремента: `git diff --check`, `ruff check .` і
+`ruff format --check .` — PASS (201 файл форматовано). Цільова
+офлайн-група — **7 passed, 1 skipped** (Windows startup):
+`tests/test_release_demo.py`, `tests/ui/test_bootstrap.py` та
+`tests/test_source_constructor.py::test_constructor_log_rotates_and_generic_text_bounds_falls_back`
+і `::test_optional_diagnostic_formatter_failures_keep_validation_code`,
+`QT_QPA_PLATFORM=offscreen`. Ширша група з усім
+`test_source_constructor.py` завершилася кодом 133 під offscreen
+(також із вимкненим Chromium sandbox у тестовому процесі) і 134
+під Wayland на ініціалізації Qt. Нативний PowerShell із WSL sandbox
+не запустився через vsock, тому команди playbook звірено статично.
+Новий повний suite та фізичний сеанс не виконувалися; точний HEAD
+має окремі успішні CI jobs. **CF-LLM-003 — OPEN. Phase 12 — REVIEW / NOT ACCEPTED.**
+
+### 06.12.2026 — Резервна копія власника і чистий запуск
+
+SQLite Online Backup API з режимом `ro` і консистентним зрізом створив
+приватний комплект поза Windows installation. Звірено всі рядки,
+SHA-256, схему міграції `0008_evaluations`, `integrity_check` і
+`foreign_key_check`. Хеш оригіналу збігся з попереднім аудитом, sidecars
+відсутні до й після. У тимчасовому профілі WSL `ProfileRecovery.restore`
+активував копію з очікуваним хешем і зберіг попередню БД. Запис метаданих
+захищено режимом 0600 у каталозі 0700 під `.local`.
+
+Зіставлення точного checkpoint, 3067 імен у portable ZIP та Inno recipe
+виявило seed під час першого стандартного запуску. Exact-checkpoint
+пакети з CI належать Windows Server 2022. Нативний комплект, чиста
+копія та Windows GUI verification очікують окремих дозволів і доказів.
+[Лічильники, стан і майбутня процедура PowerShell](PHASE_12_WINDOWS_ACCEPTANCE.md#06122026--чистий-дистрибутив-і-резервна-копія-власника).
+
+Офлайн виконано `QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q
+-p no:cacheprovider tests/test_release_demo.py tests/test_profile_recovery.py
+tests/ui/test_bootstrap.py` без змінних ключів провайдерів. Результат
+20 passed, 2 skipped (Windows startup та native DACL). `git diff --check`,
+`.venv/bin/ruff check .` та `.venv/bin/ruff format --check .` пройшли.
+Збіглися розміри й хеші всіх 31 файлів попереднього маніфесту. GitHub MCP
+підтвердив open Draft PR #19 на exact HEAD. Пакети не перебудовували й
+не встановлювали. Phase 12 — **REVIEW / NOT ACCEPTED**.
+
+### 06.12.2026 — Виправлення старту й чиста приватна копія
+
+З Windows entry point видалено неявний вибір interactive. Стандартний
+шлях повторно використовує `private`, штатний bootstrap, recovery
+і канал CredMan `stable`. Явний interactive зберігає свій профіль та
+канал `interactive`. Код змінено лише в `src/cyberforge/main.py`;
+регресії в `tests/test_release_demo.py`, `tests/test_source_constructor.py`.
+Інструкції оновлено у `WINDOWS_RELEASE.md` та
+`PHASE_12_WINDOWS_ACCEPTANCE.md`. Відбиток історичної копії
+`8651dc8d7d17c5904a95e1281acaec7ba9d19ddcc7860c5f2d482f22a06fdee5`
+повторно звірено перед підготовкою чистої БД. У новій БД перенесено
+повні записи акаунтів і груп з FK enforcement. Обидві копії пройшли
+звичайне відновлення із збереженням попереднього стану в тимчасовому
+профілі WSL. Сім із семи акаунтів увійшли з чинними паролями в копії.
+SHA-256 чистої копії
+`ceceefd149758d662c3ca1117c1c83ed26959edd5a69d9bc5628d0023b948f75`.
+Робоча БД й історична копія зберегли попередні хеші. Native fingerprints
+залишено порожніми до випуску.
+
+Перевірки з вимкненими змінними ключів провайдерів і
+`pytest -q -p no:cacheprovider` на спільному наборі:
+`tests/test_release_demo.py tests/ui/test_bootstrap.py
+tests/test_profile_recovery.py tests/test_legacy_profile.py`.
+На Windows 11 Pro build 26300 з `QT_QPA_PLATFORM=windows` додано
+`tests/test_source_constructor.py::test_provider_switch_in_window_with_sdk_transports`
+і `--tb=short` — **40 passed, 1 skipped** (POSIX).
+У WSL з `QT_QPA_PLATFORM=offscreen` додано `tests/test_llm_groq.py`
+та `tests/test_llm_gemini.py` — **84 passed, 6 skipped**
+(Windows entry point, DACL та Windows legacy path).
+`ruff check .`, `ruff format --check .`, `git diff --check` пройшли.
+Пакети, live-запити та Git-публікація в цьому сеансі не виконувалися.
