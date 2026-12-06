@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from cyberforge.application.email_materials import MaterialState
 from cyberforge.application.web_materials import STALE_MESSAGE
 from cyberforge.domain.accounts import ApplicationError
+from cyberforge.ui.constructor_diagnostics import record_web_inference
 from cyberforge.ui.email_worker import EmailWorker, RequestIdentity, WorkerSignals
 from cyberforge.ui.pages import label
 from cyberforge.ui.web_editor import WebEditorDialog, combo
@@ -74,7 +75,8 @@ class WebPage(QWidget):
         self.selected_component.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self.selected_component.setAccessibleName("Компонент для AI refinement")
+        self.selected_component.setAccessibleName("Компонент для уточнення")
+        self.scope.currentIndexChanged.connect(self._controls)
         options.addWidget(self.selected_component, 1)
         # Four adjacent native combos must fit a 768px workspace. Segoe UI on
         # Windows can expand the ten-character hints beyond that workspace.
@@ -101,14 +103,14 @@ class WebPage(QWidget):
         self.preview_row.addStretch(1)
         layout.addLayout(self.preview_row, 1)
         self.message = label("")
+        self.message.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         layout.addWidget(self.message)
         self.refinement = QPlainTextEdit()
         self.refinement.setFixedHeight(42)
         self.refinement.setTabChangesFocus(True)
-        self.refinement.setAccessibleName("Уточнення викладача, до 2000 символів")
-        self.refinement.setPlaceholderText(
-            "Уточнення для AI. Ручні зміни — «Редагувати сайт»."
-        )
+        self.refinement.setAccessibleName("Інструкція викладача, до 2000 символів")
         layout.addWidget(self.refinement)
         actions = QHBoxLayout()
         self.code_button = QPushButton("Переглянути код")
@@ -150,7 +152,22 @@ class WebPage(QWidget):
         self.status.setText(state)
         self.state_changed.emit(state)
 
+    def refresh_provider(self):
+        text = f"Активний режим: {self.service.provider_label}"
+        request_id = None
+        if self.draft:
+            generator = self.draft.generator
+            text += "\nОстання генерація: " + (
+                generator.label() if generator else "походження невідоме"
+            )
+            request_id = generator.request_id if generator else None
+        self.provider.setText(text)
+        self.provider.setToolTip(
+            f"Ідентифікатор запиту: {request_id}" if request_id else ""
+        )
+
     def _controls(self):
+        self.refresh_provider()
         writable = self.workspace is not None and self.editable and not self.stale
         self.generate_button.setEnabled(
             writable
@@ -169,8 +186,18 @@ class WebPage(QWidget):
             writable and fresh and self.draft is not None and not self.running
         )
         self.code_button.setEnabled(self.draft is not None)
-        for control in (self.preset, self.theme, self.scope, self.selected_component):
+        for control in (self.preset, self.theme):
             control.setEnabled(writable and not self.running)
+        existing = self.draft is not None and fresh
+        self.scope.setEnabled(writable and not self.running and existing)
+        self.selected_component.setEnabled(
+            self.scope.isEnabled() and self.scope.currentData() == "component"
+        )
+        self.refinement.setPlaceholderText(
+            "Уточнення для AI. Ручні зміни — «Редагувати сайт»."
+            if existing
+            else "Вимоги до першої генерації сайту (необов’язково)."
+        )
         self.refinement.setReadOnly(not writable or self.running)
 
     def _render(self):
@@ -286,15 +313,24 @@ class WebPage(QWidget):
             previous=previous,
             refinement=refinement,
             refinement_scope=scope,
-            selected_component=self.selected_component.currentData(),
+            selected_component=(
+                self.selected_component.currentData() if scope == "component" else None
+            ),
             preset=self.preset.currentData(),
             theme=self.theme.currentData(),
+            request_id=identity.request_id,
+            on_validated=lambda telemetry: record_web_inference(
+                identity.request_id,
+                refinement=previous is not None,
+                telemetry=telemetry,
+            ),
         )
         signals = WorkerSignals(self)
         signals.finished.connect(self._completed, Qt.ConnectionType.QueuedConnection)
         self._workers[identity.request_id] = signals
         self.pending = identity
         self.progress.show()
+        self.message.clear()
         self._state(MaterialState.GENERATING)
         self._controls()
         config = self.service.gateway.config
@@ -305,7 +341,10 @@ class WebPage(QWidget):
         service = self.service
         self.pool.start(
             EmailWorker(
-                identity, signals, lambda: service.generate(token, workspace, **options)
+                identity,
+                signals,
+                lambda: service.generate(token, workspace, **options),
+                stage="web_refine" if previous else "web_initial",
             )
         )
 
@@ -324,7 +363,13 @@ class WebPage(QWidget):
             self.service.check(self.token(), self.workspace)
         except ApplicationError as error:
             self.stale = True
-            message, draft = str(error), None
+            request_reference = f"Ідентифікатор запиту: {identity.request_id}"
+            message = (
+                f"{error}\n{request_reference}"
+                if message.endswith(request_reference)
+                else str(error)
+            )
+            draft = None
         if draft is not None:
             # New generation explicitly supersedes stale saved source only locally.
             from dataclasses import replace
@@ -332,9 +377,12 @@ class WebPage(QWidget):
             self.workspace = replace(self.workspace, state=MaterialState.UNSAVED)
             self.draft, self.unsaved = draft, True
             self._render()
-            self.message.setText("Нова чернетка сайту. Перевірте та явно збережіть її.")
+            message = "Нова чернетка сайту. Перевірте та явно збережіть її."
+            if draft.generator and draft.generator.request_id:
+                message += f"\nІдентифікатор запиту: {draft.generator.request_id}"
+            self.message.setText(message)
         else:
-            self.message.setText(message.replace("лист", "сайт"))
+            self.message.setText(message)
         self._state(
             MaterialState.REVIEW
             if self.stale

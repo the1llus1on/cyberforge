@@ -73,7 +73,9 @@ def test_real_sdk_initial_and_refinement_requests(
         token = data.pop("context_token")
         previous = data.pop("previous", None)
         if previous is not None:
-            assert previous == first
+            assert previous == {
+                key: value for key, value in first.items() if key != "context_token"
+            }
             if code is not None:
                 return httpx.Response(
                     400,
@@ -157,6 +159,11 @@ def test_real_sdk_initial_and_refinement_requests(
             "error_type": "invalid_request_error",
             "error_code": code if code != "private-secret" else None,
             "kind": kind,
+            "request_parameter": None,
+            "rejection_reason": {
+                "json_validate_failed": "provider_generation_failed",
+                "invalid_json_schema": "schema_rejected",
+            }.get(code),
         }
     for private in ("private-secret", "fixture-key", "body_text", "failed_generation"):
         assert private not in output and private not in caplog.text

@@ -22,6 +22,10 @@ def groq_output_schema(
     All other patterns/constraints still pass through the rejecting strict check.
     This projection must not be used by the raw provider without that validator.
     """
+    from cyberforge.web.contracts import WebSlotsV3
+
+    if output_type is WebSlotsV3:
+        return groq_strict_schema(schema, web_slots_v3=True), None
     if output_type not in (EmailArtifactV1, WebArtifactV1):
         return groq_strict_schema(schema), None
     projected = deepcopy(schema)
@@ -37,10 +41,17 @@ def groq_output_schema(
     return groq_strict_schema(projected), "groq-artifact-v1-local-resource-id"
 
 
-def groq_strict_schema(schema: dict) -> dict:
+def groq_strict_schema(schema: dict, *, web_slots_v3: bool = False) -> dict:
+    from cyberforge.web.contracts import REGISTRY, WebSlotsV3
+
     definitions = schema.get("$defs", {})
 
-    def visit(node: dict, seen: frozenset[str] = frozenset(), depth: int = 0) -> dict:
+    def visit(
+        node: dict,
+        seen: frozenset[str] = frozenset(),
+        depth: int = 0,
+        path: tuple[str, ...] = (),
+    ) -> dict:
         if depth > 12:
             raise GenerationError(ErrorCategory.SCHEMA)
         node = deepcopy(node)
@@ -56,9 +67,42 @@ def groq_strict_schema(schema: dict) -> dict:
                 or ref[8:] not in definitions
             ):
                 raise GenerationError(ErrorCategory.SCHEMA)
-            return visit(definitions[ref[8:]], seen | {ref}, depth + 1)
+            return visit(definitions[ref[8:]], seen | {ref}, depth + 1, path)
         if "const" in node:
             node["enum"] = [node.pop("const")]
+        if web_slots_v3 and path == ("components", "[]"):
+            # Only the Web component array can use a union. Pydantic uses a
+            # tagged oneOf locally; Groq receives its equivalent disjoint anyOf.
+            if set(node) == {"discriminator", "oneOf"}:
+                discriminator = node["discriminator"]
+                if discriminator.get("propertyName") != "type":
+                    raise GenerationError(ErrorCategory.SCHEMA)
+                branches = node["oneOf"]
+                mapping = discriminator.get("mapping", {})
+                if mapping != {
+                    kind: f"#/$defs/{model.__name__}SlotV3"
+                    for kind, model in REGISTRY.items()
+                } or branches != [{"$ref": mapping[kind]} for kind in REGISTRY]:
+                    raise GenerationError(ErrorCategory.SCHEMA)
+            elif set(node) == {"anyOf"}:
+                branches = node["anyOf"]
+            else:
+                raise GenerationError(ErrorCategory.SCHEMA)
+            projected = [
+                visit(branch, seen, depth + 1, (*path, kind))
+                for kind, branch in zip(REGISTRY, branches, strict=False)
+            ]
+            if len(branches) != len(REGISTRY) or any(
+                branch.get("type") != "object"
+                or branch.get("properties", {}).get("type")
+                != {"type": "string", "enum": [kind]}
+                or set(branch["properties"]) != set(model.model_fields)
+                for (kind, model), branch in zip(
+                    REGISTRY.items(), projected, strict=True
+                )
+            ):
+                raise GenerationError(ErrorCategory.SCHEMA)
+            return {"anyOf": projected}
         kind = node.get("type")
         if kind == "object":
             properties = node.get("properties", {})
@@ -70,12 +114,13 @@ def groq_strict_schema(schema: dict) -> dict:
             ):
                 raise GenerationError(ErrorCategory.SCHEMA)
             node["properties"] = {
-                key: visit(value, seen, depth + 1) for key, value in properties.items()
+                key: visit(value, seen, depth + 1, (*path, key))
+                for key, value in properties.items()
             }
         elif kind == "array":
             if set(node) != {"type", "items"}:
                 raise GenerationError(ErrorCategory.SCHEMA)
-            node["items"] = visit(node["items"], seen, depth + 1)
+            node["items"] = visit(node["items"], seen, depth + 1, (*path, "[]"))
         elif kind in {"string", "integer", "number", "boolean", "null"}:
             if set(node) - {"type", "enum"}:
                 raise GenerationError(ErrorCategory.SCHEMA)
@@ -85,4 +130,14 @@ def groq_strict_schema(schema: dict) -> dict:
 
     if schema.get("type") != "object":
         raise GenerationError(ErrorCategory.SCHEMA)
-    return visit(schema)
+    projected = visit(schema)
+    if web_slots_v3:
+        properties = projected["properties"]
+        if (
+            set(properties) != set(WebSlotsV3.model_fields)
+            or properties["schema_version"]
+            != {"type": "string", "enum": ["web-slots-v3"]}
+            or properties["components"].get("type") != "array"
+        ):
+            raise GenerationError(ErrorCategory.SCHEMA)
+    return projected

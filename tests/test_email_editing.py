@@ -131,7 +131,7 @@ def test_manual_main_background_save_reopen_and_refine(editing):
     assert refined.slots.main.subject == manual.slots.main.subject
     assert refined.slots.main.sender_address == manual.slots.main.sender_address
     assert refined.slots.background == manual.slots.background
-    assert refined.slots.main.body_text != manual.slots.main.body_text
+    assert refined.slots.main.body_text == manual.slots.main.body_text
     assert refined.provenance == manual.provenance
     assert e.emails.load(e.token, e.scenario).draft == e.draft
     final = e.emails.save(e.token, saved, refined)

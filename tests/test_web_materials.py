@@ -16,7 +16,10 @@ from sqlalchemy.exc import IntegrityError
 from cyberforge.application.accounts import AccountService
 from cyberforge.application.email_materials import EmailMaterialService, MaterialState
 from cyberforge.application.scenarios import ScenarioService
-from cyberforge.application.web_materials import WebMaterialService
+from cyberforge.application.web_materials import (
+    WebApplicationValidationError,
+    WebMaterialService,
+)
 from cyberforge.domain.accounts import ApplicationError
 from cyberforge.llm.factory import create_gateway
 from cyberforge.persistence.database import Database
@@ -47,6 +50,32 @@ def web_env(scenario_env, monkeypatch):
 def persisted(env):
     with env.database.engine.connect() as db:
         return db.execute(text("SELECT * FROM web_materials")).all()
+
+
+@pytest.mark.parametrize("preset", ["auto", "login", "portal", "notice", "document"])
+def test_offline_composition_shows_scenario_topic(web_env, preset):
+    env = web_env
+    draft = env.web.generate(env.token, env.workspace, preset=preset)
+    assert draft.page.components[1].title == env.scenario.parameters.topic
+    assert draft.page.components[1].text == env.saved_email.draft.slots.main.body_text
+
+
+@pytest.mark.parametrize("scope", ["text", "component", "page"])
+def test_offline_refinement_preserves_web_content(web_env, scope):
+    env = web_env
+    draft = env.web.generate(env.token, env.workspace, preset="notice")
+    candidate = env.web.generate(
+        env.token,
+        env.workspace,
+        previous=draft,
+        refinement="Скороти текст",
+        refinement_scope=scope,
+        selected_component=draft.page.components[1].id
+        if scope == "component"
+        else None,
+        preset="notice",
+    )
+    assert candidate.page == draft.page
 
 
 def test_explicit_save_reopen_restart_and_inspected_payload(web_env):
@@ -276,6 +305,10 @@ def test_generation_rechecks_email_after_worker_completes(web_env, monkeypatch):
         return result
 
     monkeypatch.setattr(WebScenarioAgentV2, "run", concurrent_change)
-    with pytest.raises(ApplicationError):
+    with pytest.raises(WebApplicationValidationError) as caught:
         env.web.generate(env.token, env.workspace)
+    failure = caught.value.diagnostic
+    assert failure.web_semantic.rule == "saved_email_binding"
+    assert failure.telemetry.validation_phase == "application"
+    assert failure.telemetry.attempt == 1
     assert persisted(env) == []

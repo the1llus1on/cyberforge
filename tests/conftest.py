@@ -41,3 +41,14 @@ def scenario_env(tmp_path):
         password=password,
     )
     database.close()
+
+
+@pytest.fixture(autouse=True)
+def constructor_log(request, monkeypatch):
+    if "qtbot" not in request.fixturenames:
+        return None
+    from cyberforge.ui import constructor_diagnostics
+
+    path = request.getfixturevalue("tmp_path") / "constructor-failures.jsonl"
+    monkeypatch.setattr(constructor_diagnostics, "diagnostic_path", lambda: path)
+    return path

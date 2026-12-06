@@ -249,3 +249,102 @@ def test_v2_refinement_accepts_realistic_display_address_without_changing_legacy
             WebPageV2.model_validate_json(
                 json.dumps(page_data() | {"display_url": address})
             )
+
+
+@pytest.mark.parametrize(
+    "kind,relative_path,limit,stage,contract",
+    [
+        ("notice", ("title",), 200, "canonical_page", "WebPageV2"),
+        ("notice", ("text",), 3000, "canonical_page", "WebPageV2"),
+        ("cards", ("items", 1, "title"), 200, "nested_text", "CardV2"),
+        ("cards", ("items", 1, "text"), 3000, "nested_text", "CardV2"),
+        ("form", ("fields", 0, "label"), 200, "nested_text", "FieldV2"),
+        ("actions", ("actions", 0, "label"), 100, "nested_text", "ActionV2"),
+    ],
+)
+def test_web_text_diagnostics_preserve_component_and_nested_indices(
+    kind, relative_path, limit, stage, contract
+):
+    from cyberforge.llm.text_diagnostics import first_text_bounds
+
+    page = page_data()
+    component = default_component(kind, "current")
+    if kind == "cards":
+        component["items"].append(component["items"][0].copy())
+    page["components"] = [
+        wire_component(default_component("header", "first")),
+        wire_component(component),
+        wire_component(default_component("footer", "last")),
+    ]
+    page.update(
+        schema_version="web-slots-v2",
+        context_token="fixture-context",
+        color_mode="light",
+        layout="standard",
+    )
+    target = page["components"][1]
+    for part in relative_path[:-1]:
+        target = target[part]
+    key = relative_path[-1]
+    expected = "components[1]" + "".join(
+        f"[{part}]" if isinstance(part, int) else f".{part}" for part in relative_path
+    )
+    target[key] = "Є" * limit
+    assert WebSlotsV2.model_validate_json(json.dumps(page))
+    for value, reason in (
+        ("", "empty"),
+        (" \t", "whitespace_only"),
+        ("Є" * (limit + 1), "overflow"),
+    ):
+        target[key] = value
+        response = json.dumps(page)
+        with pytest.raises(ValidationError) as caught:
+            WebSlotsV2.model_validate_json(response)
+        detail = first_text_bounds(caught.value, response_json=response)
+        assert detail.field_path == expected
+        assert detail.component_index == 1 and detail.component_type == kind
+        assert detail.item_index == (
+            relative_path[1] if len(relative_path) == 3 else None
+        )
+        assert detail.reason == reason and detail.actual_length == len(value)
+        assert detail.empty == (reason == "empty")
+        assert detail.whitespace_only == (reason == "whitespace_only")
+        # The existing recursive 3,000-character guard precedes specific body checks.
+        recursive = len(value) > 3000
+        assert detail.validation_stage == ("recursive_text" if recursive else stage)
+        assert (
+            detail.contract == ("CardV2" if kind == "cards" else "WebComponentSlotV2")
+            if recursive
+            else detail.contract == contract
+        )
+        assert detail.max_length == limit and detail.nonblank_required is not recursive
+
+
+def test_web_text_diagnostics_recursive_guard_and_canonical_order():
+    from cyberforge.llm.text_diagnostics import first_text_bounds
+
+    data = page_data()
+    data["components"] = [wire_component(c) for c in data["components"]]
+    data.update(
+        schema_version="web-slots-v2",
+        context_token="fixture",
+        color_mode="light",
+        layout="standard",
+    )
+    data["tab_title"] = "Є" * 150
+    assert WebSlotsV2.model_validate_json(json.dumps(data))
+
+    for field, value, reason, stage, limit, required in (
+        ("tab_title", "Є" * 151, "overflow", "canonical_page", 150, True),
+        ("tab_title", " " * 151, "whitespace_only", "canonical_page", 150, True),
+        ("tab_title", " " * 3001, "overflow", "recursive_text", 3000, False),
+        ("context_token", "x" * 3001, "overflow", "recursive_text", 3000, False),
+    ):
+        invalid = data | {field: value}
+        with pytest.raises(ValidationError) as caught:
+            WebSlotsV2.model_validate_json(json.dumps(invalid))
+        detail = first_text_bounds(caught.value)
+        assert detail.field_path == field and detail.reason == reason
+        assert detail.max_length == limit and detail.nonblank_required is required
+        assert detail.actual_length == len(value) and detail.validation_stage == stage
+        assert detail.whitespace_only is (value[0] == " ")

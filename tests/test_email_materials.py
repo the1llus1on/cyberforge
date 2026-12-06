@@ -101,6 +101,8 @@ def test_refinement_keeps_context_and_saved_content_until_save(email_env):
     before = snapshot(env)
     candidate = generate(env, saved, previous=saved.draft, refinement="Скороти текст")
     assert candidate != original
+    assert candidate.slots.main == original.slots.main
+    assert candidate.slots.background == original.slots.background
     assert candidate.provenance == original.provenance
     assert candidate.artifact.context == original.artifact.context
     assert candidate.slots.context_token != original.slots.context_token

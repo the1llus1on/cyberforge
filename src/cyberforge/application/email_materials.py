@@ -21,12 +21,13 @@ from cyberforge.agents.contracts import (
     source_provenance,
 )
 from cyberforge.agents.specialized import EmailScenarioAgent
+from cyberforge.application.provider_settings import ProviderSettings
 from cyberforge.application.scenarios import ScenarioService
 from cyberforge.domain.accounts import ApplicationError, Role
 from cyberforge.domain.scenarios import Scenario, ScenarioStatus
 from cyberforge.llm.contracts import (
-    ErrorCategory,
     GenerationError,
+    MaterialGenerator,
     Provider,
     ScenarioContextV1,
 )
@@ -87,27 +88,56 @@ def email_source(
 
 class EmailMaterialService:
     def __init__(
-        self, scenarios: ScenarioService, gateway: LLMGateway, *, demo: bool = False
+        self,
+        scenarios: ScenarioService,
+        gateway: LLMGateway,
+        *,
+        demo: bool = False,
+        interactive: bool = False,
+        provider_settings: ProviderSettings | None = None,
     ) -> None:
         self.scenarios = scenarios
         self.accounts = scenarios.accounts
         self.gateway = gateway
         self.demo = demo
+        self.interactive = interactive
+        self.provider_settings = provider_settings
+
+    def selected_route(self) -> tuple[Provider, str] | None:
+        if self.provider_settings is not None:
+            return self.provider_settings.active_route()
+        return self.gateway.config.provider, self.gateway.config.model
+
+    def generation_gateway(self, token: str | None) -> LLMGateway:
+        if self.provider_settings is not None:
+            gateway = self.provider_settings.constructor_gateway(token)
+            if gateway.config.provider == Provider.MOCK and not self.interactive:
+                raise ApplicationError(self.provider_label)
+            return gateway
+        return self.gateway
 
     @property
     def available(self) -> bool:
-        return self.demo or self.gateway.config.provider != Provider.MOCK
+        try:
+            route = self.selected_route()
+        except ApplicationError:
+            return False
+        return self.demo or bool(
+            route and (self.interactive or route[0] != Provider.MOCK)
+        )
 
     @property
     def provider_label(self) -> str:
-        if self.demo:
-            return (
-                "Офлайн-демо · MockLLMProvider · синтетичний шаблон, без AI та мережі"
-            )
-        if not self.available:
-            return "Офлайн: генерацію не налаштовано. Для демонстрації: --email-demo."
-        config = self.gateway.config
-        return f"Хмарна генерація · {config.provider.value} / {config.model}"
+        try:
+            route = self.selected_route()
+        except ApplicationError as error:
+            return str(error)
+        if self.demo or (self.interactive and route and route[0] == Provider.MOCK):
+            return "Mock / mock-v1 (офлайн)"
+        if route is None or route[0] == Provider.MOCK:
+            return "Генерацію не налаштовано. Активуйте провайдера."
+        provider, model = route
+        return f"Хмарна генерація · {provider.value} / {model}"
 
     @staticmethod
     def _validated(draft: EmailDraftV2, scenario: Scenario) -> EmailDraftV2:
@@ -227,16 +257,20 @@ class EmailMaterialService:
                 refinement_scope=refinement_scope,
             )
             # Demo is an explicitly selected offline mechanism, never a cloud fallback.
-            if self.demo:
+            gateway = None if self.demo else self.generation_gateway(token)
+            if gateway is None or (
+                self.interactive and gateway.config.provider == Provider.MOCK
+            ):
                 from cyberforge.application.email_demo import demo_gateway
 
                 gateway = demo_gateway(source)
-            else:
-                gateway = self.gateway
             result = EmailScenarioAgent(gateway).run(source)
             if result.draft is None or result.status != "pending_review":
-                raise GenerationError(result.error or ErrorCategory.VALIDATION)
+                raise result.failure()
             payload = result.draft.model_dump(mode="json")
+            payload["generator"] = MaterialGenerator.from_response(
+                result.telemetry[-1]
+            ).model_dump(mode="json")
             payload["instructor_sender_name"] = (
                 previous.instructor_sender_name if previous else None
             )

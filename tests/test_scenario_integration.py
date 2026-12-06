@@ -178,7 +178,10 @@ def test_atomic_publication_manifest_reopen_and_status_revision(publication_env)
         e.access.resolve_internal(e.tokens["learner"], pub.id).internal_resource_id
         == e.saved_web.draft.page.internal_resource_id
     )
-    assert e.access.content(e.tokens["learner"], pub.id)[1].email == e.saved_email.draft
+    published_email = e.access.content(e.tokens["learner"], pub.id)[1].email
+    assert published_email.model_dump() == e.saved_email.draft.model_dump(
+        exclude={"generator"}
+    )
     current = e.service.get(e.token, e.scenario.id)
     assert (current.status, current.revision) == ("published", e.scenario.revision)
     assert e.emails.load(e.token, current).draft == e.saved_email.draft

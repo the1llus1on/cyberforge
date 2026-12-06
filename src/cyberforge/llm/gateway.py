@@ -22,12 +22,76 @@ from cyberforge.llm.contracts import (
     Provider,
     ProviderResponse,
     Usage,
+    ValidationIssue,
+    WebSemanticDiagnostic,
 )
 from cyberforge.llm.limits import RateLimiter
 from cyberforge.llm.schemas import groq_output_schema
+from cyberforge.llm.text_diagnostics import TextBoundsError, first_text_bounds
+from cyberforge.llm.web_diagnostics import WebSemanticError, semantic_detail
 
 RETRYABLE = {ErrorCategory.TIMEOUT, ErrorCategory.UNAVAILABLE, ErrorCategory.RATE_LIMIT}
 FALLBACK_ALLOWED = {ErrorCategory.TIMEOUT, ErrorCategory.UNAVAILABLE}
+LOCAL_RULE_ISSUES = {
+    issue.value: issue
+    for issue in (
+        ValidationIssue.INCOMPATIBLE_COMPONENT_PROPERTY,
+        ValidationIssue.COMPONENT_COUNT,
+        ValidationIssue.COMPONENT_ORDER,
+        ValidationIssue.DUPLICATE_COMPONENT_ID,
+        ValidationIssue.TEXT_BOUNDS,
+        ValidationIssue.DISPLAY_URL_SYNTAX,
+    )
+}
+
+
+def _validation_issue(
+    error: ValidationError,
+    output_type: type[BaseModel] | None = None,
+) -> tuple[ValidationIssue, WebSemanticDiagnostic | None]:
+    from cyberforge.web.contracts import COMPONENT_CONTENT_FIELDS, REGISTRY, WebSlotsV3
+
+    # A field path or validator message can include model-controlled text.
+    # Export only a fixed code, with no input, locations, or messages.
+    for detail in error.errors(include_input=False, include_url=False):
+        if detail["type"] == "json_invalid":
+            return ValidationIssue.INVALID_JSON, None
+        if output_type is WebSlotsV3 and detail["type"] == "extra_forbidden":
+            path = detail["loc"]
+            if len(path) == 4 and path[0] == "components":
+                _, index, kind, name = path
+                if (
+                    type(index) is int
+                    and kind in REGISTRY
+                    and name in COMPONENT_CONTENT_FIELDS
+                    and name not in REGISTRY[kind].model_fields
+                ):
+                    return (
+                        ValidationIssue.INCOMPATIBLE_COMPONENT_PROPERTY,
+                        WebSemanticDiagnostic(
+                            rule="incompatible_component_property",
+                            validation_stage="structured_output",
+                            contract="WebSlotsV3",
+                            component_index=index,
+                            component_type=kind,
+                            property=name,
+                        ),
+                    )
+        if detail["type"] == "value_error":
+            rule = detail.get("ctx", {}).get("error")
+            if type(rule) is TextBoundsError:
+                return ValidationIssue.TEXT_BOUNDS, None
+            if type(rule) is WebSemanticError:
+                return (
+                    LOCAL_RULE_ISSUES.get(rule.args[0], ValidationIssue.LOCAL_RULE),
+                    semantic_detail(detail),
+                )
+            if type(rule) is ValueError and len(rule.args) == 1:
+                code = rule.args[0]
+                if isinstance(code, str) and code in LOCAL_RULE_ISSUES:
+                    return LOCAL_RULE_ISSUES[code], None
+            return ValidationIssue.LOCAL_RULE, None
+    return ValidationIssue.WIRE_SCHEMA, None
 
 
 class LLMProvider(Protocol):
@@ -49,7 +113,17 @@ class GenerationFailure(GenerationError):
         telemetry: GenerationTelemetry,
         retry_after: float | None = None,
     ):
-        super().__init__(category, retry_after, telemetry.provider_diagnostics)
+        super().__init__(
+            category,
+            retry_after,
+            telemetry.provider_diagnostics,
+            validation_issue=telemetry.validation_issue,
+            text_bounds=telemetry.text_bounds,
+            web_semantic=telemetry.web_semantic,
+            response_received=telemetry.response_received,
+            finish_reason=telemetry.finish_reason,
+            provider_request_id=telemetry.provider_request_id,
+        )
         self.telemetry = telemetry
 
 
@@ -63,12 +137,19 @@ class LLMGateway:
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[], float] = random.random,
         sink: TelemetrySink | None = None,
+        limiter: RateLimiter | None = None,
     ) -> None:
         self.config = config
         self._providers = dict(providers)
         self._clock, self._sleep, self._jitter = clock, sleep, jitter
-        self._limiter = RateLimiter(config.limits, clock)
+        self._limiter = limiter or RateLimiter(config.limits, clock)
         self._sink = sink
+
+    @staticmethod
+    def topic_advisory(request, prepared, key, admit):
+        from cyberforge.llm.topic_transport import send_topic_request
+
+        return send_topic_request(request, prepared, key, admit)
 
     def _backup_for(self, request: GenerationRequest) -> tuple[Provider, str] | None:
         if request.provider == Provider.MOCK:
@@ -91,6 +172,8 @@ class LLMGateway:
     def generate(
         self, request: GenerationRequest, output_type: type[BaseModel] | None = None
     ) -> GenerationResult:
+        from cyberforge.web.contracts import WebSlotsV2, WebSlotsV3
+
         started = self._clock()
         active = request
         retries = 0
@@ -101,11 +184,28 @@ class LLMGateway:
         retry_after = None
         structured = None
         schema_projection = None
+        response_format = None
+        provider_request_id = None
         diagnostics = None
+        validation_issue = None
+        text_bounds = web_semantic = response_received = finish_reason = None
+        dispatches = 0
+        single_dispatch = output_type in (WebSlotsV2, WebSlotsV3)
         try:
             if (request.operation == "structured") != (output_type is not None):
                 raise GenerationError(ErrorCategory.CONFIGURATION)
             if output_type is not None and request.schema_version is None:
+                raise GenerationError(ErrorCategory.CONFIGURATION)
+            if (
+                request.response_format == "json_object"
+                and output_type is not WebSlotsV3
+            ):
+                raise GenerationError(ErrorCategory.CONFIGURATION)
+            if output_type is WebSlotsV3 and (
+                request.provider != Provider.GROQ
+                or request.model != "openai/gpt-oss-120b"
+                or request.schema_version != "web-slots-v3"
+            ):
                 raise GenerationError(ErrorCategory.CONFIGURATION)
             while True:
                 validate_selection(
@@ -124,7 +224,11 @@ class LLMGateway:
                     )
                 schema_projection = None
                 try:
-                    schema = output_type.model_json_schema() if output_type else None
+                    schema = (
+                        output_type.model_json_schema()
+                        if output_type and active.response_format is None
+                        else None
+                    )
                 except PydanticInvalidForJsonSchema:
                     raise GenerationError(ErrorCategory.SCHEMA) from None
                 if schema is not None and active.provider == Provider.GROQ:
@@ -139,6 +243,13 @@ class LLMGateway:
                         try:
                             if attempt:
                                 retries += 1
+                            dispatches += 1
+                            if active.provider == Provider.GROQ:
+                                response_format = active.response_format
+                                if schema is not None:
+                                    response_format = "json_schema"
+                            else:
+                                response_format = None
                             response = provider.generate(active, schema)
                             break
                         except GenerationError as exc:
@@ -154,7 +265,8 @@ class LLMGateway:
                                     else delay,
                                 )
                             if (
-                                exc.category not in RETRYABLE
+                                single_dispatch
+                                or exc.category not in RETRYABLE
                                 or attempt >= self.config.max_retries
                             ):
                                 raise
@@ -166,7 +278,7 @@ class LLMGateway:
                             attempt += 1
                     break
                 except GenerationError as exc:
-                    target = self._backup_for(request)
+                    target = None if single_dispatch else self._backup_for(request)
                     if (
                         not fallback
                         and target is not None
@@ -205,13 +317,29 @@ class LLMGateway:
                         response.text, strict=True
                     )
                     validation = "passed"
-                except ValidationError:
+                except ValidationError as exc:
                     validation = "failed"
-                    raise GenerationError(ErrorCategory.VALIDATION) from None
+                    issue, detail = _validation_issue(exc, output_type)
+                    raise GenerationError(
+                        ErrorCategory.VALIDATION,
+                        validation_issue=issue,
+                        web_semantic=detail,
+                        text_bounds=(
+                            first_text_bounds(exc, response_json=response.text)
+                            if issue == ValidationIssue.TEXT_BOUNDS
+                            else None
+                        ),
+                    ) from None
         except GenerationError as exc:
             error = exc.category
             retry_after = exc.retry_after
             diagnostics = exc.diagnostics
+            validation_issue = exc.validation_issue
+            text_bounds = exc.text_bounds
+            web_semantic = exc.web_semantic
+            response_received = exc.response_received
+            finish_reason = exc.finish_reason
+            provider_request_id = exc.provider_request_id
         except Exception:
             # Unexpected transport/schema implementation details are never exported.
             error = ErrorCategory.TRANSPORT
@@ -228,6 +356,10 @@ class LLMGateway:
             operation=request.operation,
             prompt_version=request.prompt_version,
             schema_version=request.schema_version,
+            response_format=response_format,
+            provider_request_id=response.provider_request_id
+            if response
+            else provider_request_id,
             requested_parameters=request.parameters,
             effective_parameters=active.parameters,
             schema_projection=schema_projection,
@@ -238,7 +370,18 @@ class LLMGateway:
             fallback=fallback,
             error=error,
             local_validation=validation,
+            validation_issue=validation_issue,
             provider_diagnostics=diagnostics,
+            text_bounds=text_bounds,
+            web_semantic=web_semantic,
+            validation_phase="provider_output" if validation == "failed" else None,
+            response_received=(True if response is not None else response_received)
+            if dispatches
+            else False,
+            finish_reason=response.finish_reason
+            if response is not None
+            else finish_reason,
+            attempt=dispatches or None,
         )
         if self._sink is not None:
             try:

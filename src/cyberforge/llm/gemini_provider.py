@@ -10,6 +10,7 @@ from cyberforge.llm.contracts import (
     GenerationError,
     GenerationRequest,
     Provider,
+    ProviderDiagnostics,
     ProviderResponse,
     Usage,
 )
@@ -112,27 +113,37 @@ class GeminiProvider:
                     "blocked",
                     "prohibited_content",
                 }:
-                    raise GenerationError(ErrorCategory.SAFETY)
+                    raise GenerationError(ErrorCategory.SAFETY, response_received=True)
                 category = {
                     4: ErrorCategory.TIMEOUT,
                     7: ErrorCategory.AUTHORIZATION,
                     8: ErrorCategory.RATE_LIMIT,
                     14: ErrorCategory.UNAVAILABLE,
                 }.get(status.code, ErrorCategory.REQUEST)
-                raise GenerationError(category)
+                raise GenerationError(category, response_received=True)
         for error in result.errors or []:
             code = (error.code or "").lower().rsplit("/", 1)[-1]
             if code in {"safety", "content_filter", "blocked", "prohibited_content"}:
-                raise GenerationError(ErrorCategory.SAFETY)
-            raise GenerationError(ErrorCategory.REQUEST)
+                raise GenerationError(ErrorCategory.SAFETY, response_received=True)
+            raise GenerationError(ErrorCategory.REQUEST, response_received=True)
         if result.status == "budget_exceeded":
-            raise GenerationError(ErrorCategory.BUDGET)
+            raise GenerationError(
+                ErrorCategory.BUDGET,
+                response_received=True,
+                finish_reason="budget_exceeded",
+            )
         if result.status != "completed" or not result.output_text:
-            raise GenerationError(ErrorCategory.VALIDATION)
+            raise GenerationError(
+                ErrorCategory.VALIDATION,
+                diagnostics=ProviderDiagnostics(kind="incomplete_response"),
+                response_received=True,
+                finish_reason="completed" if result.status == "completed" else None,
+            )
         usage = result.usage
         return ProviderResponse(
             text=result.output_text,
             actual_model=result.model,
+            finish_reason="completed",
             usage=Usage(
                 input_tokens=usage.total_input_tokens if usage else None,
                 output_tokens=usage.total_output_tokens if usage else None,
